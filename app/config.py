@@ -6,11 +6,11 @@ class Settings(BaseSettings):
 
     database_url: str = "sqlite:///./data/vocab.db"
 
-    # OpenAI 兼容 LLM 配置（可指向 DeepSeek / 豆包 / OpenAI 等）
-    llm_base_url: str = ""
+    # 火山引擎方舟（Ark）配置，OpenAI 兼容接口
+    llm_base_url: str = "https://ark.cn-beijing.volces.com/api/v3"
     llm_api_key: str = ""
-    llm_model: str = "gpt-4o-mini"
-    llm_timeout_seconds: float = 15.0
+    llm_model: str = "doubao-seed-2-1-lite-260915"  # 也可填接入点 ID（ep-xxxx）
+    llm_timeout_seconds: float = 30.0
     llm_enabled: bool = False
 
     # 跟读判定通过线（0-100）

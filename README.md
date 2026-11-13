@@ -78,10 +78,11 @@ curl -X POST http://127.0.0.1:8000/users/1/reviews/meaning \
 
 ## LLM 配置与能力边界
 
-- 跟读判断直接上传音频，采用 OpenAI 兼容多模态协议（`input_audio`），需使用支持语音输入的模型（如 GPT-4o 或火山豆包等兼容服务），通过 `.env` 配置 base_url / api_key / model。
-- 含义理解为纯文本判断，走同一接口。
-- **不做本地降级**：LLM 未配置、超时或调用失败时接口返回 502 并携带错误信息，不会静默使用规则兜底。
-- 音频格式按文件扩展名透传（wav/mp3/webm 等，具体以所选模型支持范围为准）。
+- 使用**火山引擎方舟（Ark）**大模型，OpenAI 兼容入口 `https://ark.cn-beijing.volces.com/api/v3`，通过 `.env` 配置 API Key 与模型。
+- 跟读判断直接上传音频，以方舟多模态 `input_audio`（base64 `data` + `format`）送入支持音频理解的豆包模型（如 `doubao-seed-2-1-lite-260915`），也可填在线推理接入点 ID（`ep-xxxx`）。
+- 含义理解为纯文本判断，走同一 Chat Completions 接口。
+- **不做本地降级**：API Key 缺失、超时或调用失败时接口返回 502 并携带错误信息，不会静默使用规则兜底。
+- 音频限制：单文件 ≤ 25MB、时长 ≤ 120 分钟；格式按文件扩展名透传（wav/mp3 等，支持范围以方舟音频理解文档为准）。
 
 ## 导入完整词表
 
