@@ -8,8 +8,8 @@ from .seed import seed_database
 
 def create_app() -> FastAPI:
     app = FastAPI(
-        title="Vocab Coach API",
-        description="英语高频词学习纯 API：词频倒排、记忆衰减复习、大模型跟读/理解判断",
+        title="AI学习API",
+        description="英语学习纯 API：词频倒排、记忆衰减复习、大模型语音跟读/翻译判断",
         version="0.1.0",
     )
 
