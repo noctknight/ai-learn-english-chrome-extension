@@ -48,18 +48,22 @@ class StateOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
-class MeaningSubmit(BaseModel):
-    word_id: int
-    user_answer: str = Field("", description="用户对含义的中文解释或英文造句")
+class PartJudgement(BaseModel):
+    score: int
+    passed: bool
+    feedback: str
 
 
 class ReviewResult(BaseModel):
-    log_id: int
+    log_ids: list[int]
     word_id: int
-    score: int
-    passed: bool
+    recognized_english: str
+    recognized_chinese: str
+    pronunciation: PartJudgement
+    meaning: PartJudgement
+    overall_passed: bool
     know_flag: bool
-    feedback: str
+    overall_feedback: str
     next_due_at: datetime | None
     status: WordStatus
 

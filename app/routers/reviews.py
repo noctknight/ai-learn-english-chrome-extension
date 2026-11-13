@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from .. import llm, srs
 from ..database import get_db
 from ..models import ReviewLog, ReviewType, User, UserWordState, Word
-from ..schemas import MeaningSubmit, ReviewResult, StateOut
+from ..schemas import PartJudgement, ReviewResult, StateOut
 
 router = APIRouter(prefix="/users/{user_id}", tags=["reviews"])
 
@@ -38,37 +38,6 @@ def _get_or_create_state(db: Session, user_id: int, word_id: int) -> UserWordSta
     return state
 
 
-def _record(db: Session, user_id: int, word: Word, review_type: ReviewType,
-            verdict: dict, target_text: str, user_answer: str) -> ReviewResult:
-    state = _get_or_create_state(db, user_id, word.id)
-    log = ReviewLog(
-        user_id=user_id,
-        word_id=word.id,
-        review_type=review_type,
-        target_text=target_text,
-        user_answer=user_answer,
-        score=verdict["score"],
-        passed=verdict["passed"],
-        know_flag=verdict["passed"],
-        judge_source="llm",
-        feedback=verdict["feedback"],
-    )
-    db.add(log)
-    srs.apply_review(state, verdict["passed"], datetime.now())
-    db.commit()
-    db.refresh(log)
-    return ReviewResult(
-        log_id=log.id,
-        word_id=word.id,
-        score=verdict["score"],
-        passed=verdict["passed"],
-        know_flag=state.know_flag,
-        feedback=verdict["feedback"],
-        next_due_at=state.due_at,
-        status=state.status,
-    )
-
-
 @router.get("/reviews/due", response_model=list[StateOut])
 def due_reviews(user_id: int, limit: int = 20, db: Session = Depends(get_db)):
     """到期复习队列：不认识的词高优先，其次逾期词，新词按词频排名。"""
@@ -76,15 +45,15 @@ def due_reviews(user_id: int, limit: int = 20, db: Session = Depends(get_db)):
     return srs.get_due_queue(db, user_id, datetime.now(), limit=limit)
 
 
-@router.post("/reviews/pronunciation", response_model=ReviewResult)
-async def submit_pronunciation(
+@router.post("/reviews/speech", response_model=ReviewResult)
+async def submit_speech(
     user_id: int,
     word_id: int = Form(...),
     target_text: str = Form(""),
-    audio: UploadFile = File(..., description="用户朗读录音，wav/mp3/webm 等"),
+    audio: UploadFile = File(..., description="含英文跟读+中文翻译的录音，wav/mp3 等"),
     db: Session = Depends(get_db),
 ):
-    """上传朗读音频，由支持语音模态的大模型直接判断。"""
+    """上传一条录音，大模型分别判断英文跟读与中文翻译，综合推进记忆调度。"""
     _get_user_or_404(db, user_id)
     word = _get_word_or_404(db, word_id)
     audio_bytes = await audio.read()
@@ -92,23 +61,59 @@ async def submit_pronunciation(
         raise HTTPException(status_code=400, detail="音频内容为空")
     audio_format = (audio.filename or "").rsplit(".", 1)[-1].lower() or "wav"
     target = target_text or word.word
+
     try:
-        verdict = llm.evaluate_pronunciation(target, audio_bytes, audio_format)
+        verdict = llm.evaluate_speech(target, word.meaning or "", audio_bytes, audio_format)
     except llm.JudgeError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
-    return _record(db, user_id, word, ReviewType.PRONUNCIATION, verdict, target, "")
 
+    state = _get_or_create_state(db, user_id, word.id)
+    p, m = verdict["pronunciation"], verdict["meaning"]
 
-@router.post("/reviews/meaning", response_model=ReviewResult)
-def submit_meaning(user_id: int, payload: MeaningSubmit, db: Session = Depends(get_db)):
-    """提交含义解释/造句，由大模型判断理解是否正确。"""
-    _get_user_or_404(db, user_id)
-    word = _get_word_or_404(db, payload.word_id)
-    try:
-        verdict = llm.evaluate_meaning(word.word, word.meaning or "", payload.user_answer)
-    except llm.JudgeError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
-    return _record(db, user_id, word, ReviewType.MEANING, verdict, word.word, payload.user_answer)
+    log_pronunciation = ReviewLog(
+        user_id=user_id,
+        word_id=word.id,
+        review_type=ReviewType.PRONUNCIATION,
+        target_text=target,
+        spoken_text=verdict["recognized_english"],
+        score=p["score"],
+        passed=p["passed"],
+        judge_source="llm",
+        feedback=p["feedback"],
+    )
+    log_meaning = ReviewLog(
+        user_id=user_id,
+        word_id=word.id,
+        review_type=ReviewType.MEANING,
+        target_text=target,
+        user_answer=verdict["recognized_chinese"],
+        score=m["score"],
+        passed=m["passed"],
+        judge_source="llm",
+        feedback=m["feedback"],
+    )
+    db.add_all([log_pronunciation, log_meaning])
+
+    # 两部分都过才算认识；任一不过按不认识处理
+    overall_passed = p["passed"] and m["passed"]
+    srs.apply_review(state, overall_passed, datetime.now())
+    db.commit()
+    db.refresh(log_pronunciation)
+    db.refresh(log_meaning)
+
+    return ReviewResult(
+        log_ids=[log_pronunciation.id, log_meaning.id],
+        word_id=word.id,
+        recognized_english=verdict["recognized_english"],
+        recognized_chinese=verdict["recognized_chinese"],
+        pronunciation=PartJudgement(**p),
+        meaning=PartJudgement(**m),
+        overall_passed=overall_passed,
+        know_flag=state.know_flag,
+        overall_feedback=verdict["overall_feedback"],
+        next_due_at=state.due_at,
+        status=state.status,
+    )
 
 
 @router.get("/words", response_model=list[StateOut])
