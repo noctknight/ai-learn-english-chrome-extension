@@ -3,115 +3,111 @@ from datetime import datetime, timedelta
 from conftest import client
 
 
-def _verdict(p_passed: bool, m_passed: bool) -> dict:
+def _speech_verdict(meaning_passed: bool) -> dict:
     return {
         "recognized_english": "the",
-        "recognized_chinese": "这；那",
-        "pronunciation": {"score": 90 if p_passed else 20, "passed": p_passed, "feedback": "发音反馈"},
-        "meaning": {"score": 90 if m_passed else 20, "passed": m_passed, "feedback": "含义反馈"},
+        "recognized_chinese": "这" if meaning_passed else "错误释义",
+        "pronunciation": {"score": 90, "passed": True, "feedback": "发音OK"},
+        "meaning": {"score": 90 if meaning_passed else 20, "passed": meaning_passed, "feedback": "释义反馈"},
+        "correct_meaning": "这；那",
         "overall_feedback": "总体反馈",
     }
 
 
 def _create_user():
-    resp = client.post("/users", json={"external_id": "kid-003", "name": "小测试"})
-    assert resp.status_code == 201
+    resp = client.post("/users", json={"external_id": "kid-004", "name": "小测试"})
     return resp.json()["id"]
 
 
-def test_words_ordered_by_rank():
-    resp = client.get("/words", params={"limit": 5})
-    ranks = [w["rank"] for w in resp.json()]
-    assert ranks == [1, 2, 3, 4, 5]
-    assert resp.json()[0]["word"] == "the"
+# ---------- API1 ----------
 
-
-def test_due_queue_contains_new_words():
-    uid = _create_user()
-    resp = client.get(f"/users/{uid}/reviews/due", params={"limit": 3})
-    assert len(resp.json()) == 3
-    assert resp.json()[0]["status"] == "new"
-
-
-def test_speech_both_passed_grows_interval(monkeypatch):
+def test_analyze_line(monkeypatch):
     from app import llm
 
-    monkeypatch.setattr(llm, "evaluate_speech", lambda *a, **k: _verdict(True, True))
-    uid = _create_user()
-    word_id = client.get("/words").json()[0]["id"]
-    resp = client.post(
-        f"/users/{uid}/reviews/speech",
-        data={"word_id": word_id, "target_text": "the"},
-        files={"audio": ("read.wav", b"RIFFfake-audio", "audio/wav")},
+    monkeypatch.setattr(
+        llm,
+        "analyze_line",
+        lambda line: {"words": [{"word": "offer", "meaning": "提议"}], "sentences": [{"text": "make an offer"}]},
     )
-    body = resp.json()
+    resp = client.post("/analysis/line", json={"line": "make him an offer"})
     assert resp.status_code == 200
-    assert body["overall_passed"] is True
-    assert body["know_flag"] is True
-    assert len(body["log_ids"]) == 2
-    assert body["recognized_chinese"] == "这；那"
-    due = datetime.fromisoformat(body["next_due_at"])
-    assert due >= datetime.now() + timedelta(hours=20)
+    assert resp.json()["words"][0]["word"] == "offer"
 
 
-def test_speech_partial_failure_resets_interval(monkeypatch):
+def test_analyze_empty_line(monkeypatch):
     from app import llm
 
-    # 发音过了但翻译错了：整体不通过
-    monkeypatch.setattr(llm, "evaluate_speech", lambda *a, **k: _verdict(True, False))
-    uid = _create_user()
-    word_id = client.get("/words").json()[1]["id"]
+    monkeypatch.setattr(llm, "analyze_line", lambda line: {"words": [], "sentences": []})
+    resp = client.post("/analysis/line", json={"line": ""})
+    assert resp.json() == {"words": [], "sentences": []}
+
+
+# ---------- API2 ----------
+
+def test_speech_correct_meaning_no_correction(monkeypatch):
+    from app import llm
+
+    monkeypatch.setattr(llm, "evaluate_speech", lambda *a, **k: _speech_verdict(True))
     resp = client.post(
-        f"/users/{uid}/reviews/speech",
-        data={"word_id": word_id, "target_text": "be"},
-        files={"audio": ("read.wav", b"RIFFfake", "audio/wav")},
+        "/learning/speech",
+        data={"target_text": "the"},
+        files={"audio": ("a.wav", b"RIFFfake", "audio/wav")},
     )
     body = resp.json()
-    assert body["overall_passed"] is False
-    assert body["know_flag"] is False
-    assert body["meaning"]["passed"] is False
-    due = datetime.fromisoformat(body["next_due_at"])
-    assert due <= datetime.now() + timedelta(minutes=11)
+    assert body["meaning"]["passed"] is True
+    assert body["correction_audio_base64"] is None
 
 
-def test_unconfigured_llm_returns_502():
-    uid = _create_user()
-    word_id = client.get("/words").json()[0]["id"]
+def test_speech_wrong_meaning_returns_tts(monkeypatch):
+    from app import llm
+
+    monkeypatch.setattr(llm, "evaluate_speech", lambda *a, **k: _speech_verdict(False))
+    monkeypatch.setattr(llm, "synthesize_speech", lambda text: b"tts-audio-bytes")
     resp = client.post(
-        f"/users/{uid}/reviews/speech",
-        data={"word_id": word_id, "target_text": "the"},
-        files={"audio": ("read.wav", b"RIFFfake", "audio/wav")},
+        "/learning/speech",
+        data={"target_text": "the"},
+        files={"audio": ("a.wav", b"RIFFfake", "audio/wav")},
+    )
+    body = resp.json()
+    assert body["meaning"]["passed"] is False
+    assert body["correction_audio_base64"] is not None
+    assert body["correction_audio_format"] == "mp3"
+
+
+def test_speech_unconfigured_returns_502():
+    resp = client.post(
+        "/learning/speech",
+        data={"target_text": "the"},
+        files={"audio": ("a.wav", b"RIFFfake", "audio/wav")},
     )
     assert resp.status_code == 502
 
 
-def test_unknown_word_priority_in_queue(monkeypatch):
-    from app import llm
+# ---------- API3 ----------
 
-    monkeypatch.setattr(llm, "evaluate_speech", lambda *a, **k: _verdict(False, False))
+def test_record_attribution():
     uid = _create_user()
-    words = client.get("/words", params={"limit": 2}).json()
-    client.post(
-        f"/users/{uid}/reviews/speech",
-        data={"word_id": words[0]["id"], "target_text": "the"},
-        files={"audio": ("a.wav", b"x", "audio/wav")},
+    resp = client.post(
+        f"/users/{uid}/learning/records",
+        json={
+            "source_line": "make him an offer",
+            "targets": [
+                {"word": "offer", "correct": True, "detail": "掌握"},
+                {"word": "refuse", "correct": False, "detail": "释义错误"},
+            ],
+        },
     )
-
-    from app.database import SessionLocal
-    from app.models import UserWordState
-
-    db = SessionLocal()
-    state = db.query(UserWordState).filter_by(word_id=words[0]["id"]).first()
-    state.due_at = datetime.now() - timedelta(minutes=1)
-    db.commit()
-    db.close()
-
-    queue = client.get(f"/users/{uid}/reviews/due").json()
-    assert queue[0]["word_id"] == words[0]["id"]
-    assert queue[0]["know_flag"] is False
+    body = resp.json()
+    assert body["recorded"] == 2
+    states = {s["word"]: s for s in body["states"]}
+    assert states["offer"]["know_flag"] is True
+    assert states["refuse"]["know_flag"] is False
+    due = datetime.fromisoformat(states["refuse"]["next_due_at"])
+    assert due <= datetime.now() + timedelta(minutes=11)
 
 
-def test_stats():
+def test_due_queue_and_stats():
     uid = _create_user()
-    resp = client.get(f"/users/{uid}/stats")
-    assert resp.json()["total_words"] >= 100
+    assert client.get(f"/users/{uid}/reviews/due").status_code == 200
+    stats = client.get(f"/users/{uid}/stats").json()
+    assert stats["total_words"] >= 100

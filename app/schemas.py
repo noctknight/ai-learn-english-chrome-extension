@@ -2,7 +2,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, Field
 
-from .models import ReviewType, WordStatus
+from .models import WordStatus
 
 
 class UserCreate(BaseModel):
@@ -48,25 +48,63 @@ class StateOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+# ---------- API1：台词分析 ----------
+
+class LineAnalysisRequest(BaseModel):
+    line: str = Field("", description="当前电影台词，可为空")
+
+
+class LineAnalysisResponse(BaseModel):
+    words: list[dict]
+    sentences: list[dict]
+
+
+# ---------- API2：语音评估 ----------
+
 class PartJudgement(BaseModel):
     score: int
     passed: bool
     feedback: str
 
 
-class ReviewResult(BaseModel):
-    log_ids: list[int]
-    word_id: int
+class SpeechReviewResponse(BaseModel):
     recognized_english: str
     recognized_chinese: str
     pronunciation: PartJudgement
     meaning: PartJudgement
-    overall_passed: bool
-    know_flag: bool
+    correct_meaning: str
     overall_feedback: str
-    next_due_at: datetime | None
-    status: WordStatus
+    # 中文释义错误时给出，base64 音频；正确时为 null
+    correction_audio_base64: str | None = None
+    correction_audio_format: str | None = None
 
+
+# ---------- API3：对错归因 ----------
+
+class TargetRecord(BaseModel):
+    word: str
+    correct: bool
+    detail: str = Field("", description="可选的错误说明/反馈")
+
+
+class LearningRecordRequest(BaseModel):
+    source_line: str = ""
+    targets: list[TargetRecord]
+
+
+class RecordedState(BaseModel):
+    word: str
+    know_flag: bool
+    status: WordStatus
+    next_due_at: datetime | None
+
+
+class LearningRecordResponse(BaseModel):
+    recorded: int
+    states: list[RecordedState]
+
+
+# ---------- 统计 ----------
 
 class StatsOut(BaseModel):
     total_words: int

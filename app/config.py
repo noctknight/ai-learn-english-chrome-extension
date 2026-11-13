@@ -13,6 +13,11 @@ class Settings(BaseSettings):
     llm_timeout_seconds: float = 30.0
     llm_enabled: bool = False
 
+    # 中文释义语音合成（方舟 OpenAI 兼容 /audio/speech）
+    tts_model: str = "doubao-seed-tts"
+    tts_voice: str = "zh_female_vv_uranus_bigtts"
+    tts_format: str = "mp3"
+
     # 跟读判定通过线（0-100）
     pass_score: int = 70
 
