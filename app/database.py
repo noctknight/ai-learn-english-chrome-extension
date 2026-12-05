@@ -31,3 +31,7 @@ def ensure_sqlite_columns():
             conn.exec_driver_sql(
                 "ALTER TABLE learning_plans ADD COLUMN aliases TEXT DEFAULT '[]'"
             )
+        rows = conn.exec_driver_sql("PRAGMA table_info(study_sessions)").fetchall()
+        cols = {r[1] for r in rows}
+        if cols and "ma_session_id" not in cols:
+            conn.exec_driver_sql("ALTER TABLE study_sessions ADD COLUMN ma_session_id VARCHAR(64)")

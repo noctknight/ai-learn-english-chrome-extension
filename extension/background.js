@@ -54,6 +54,17 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         form.append("audio", new Blob([bytes], { type: "audio/wav" }), "reading.wav");
         return sendResponse({ ok: true, data: await apiFetch(`/sessions/${msg.sessionId}/attempt`, { method: "POST", body: form }) });
       }
+      if (msg.type === "SUBMIT_WORD") {
+        const bin = atob(msg.audioBase64 || "");
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        const form = new FormData();
+        form.append("plan_item_id", String(msg.planItemId));
+        form.append("word", msg.word);
+        form.append("study_ms", String(msg.studyMs || 0));
+        form.append("audio", new Blob([bytes], { type: "audio/wav" }), "word.wav");
+        return sendResponse({ ok: true, data: await apiFetch(`/sessions/${msg.sessionId}/word`, { method: "POST", body: form }) });
+      }
       if (msg.type === "END_SESSION") {
         return sendResponse({ ok: true, data: await apiFetch(`/sessions/${msg.sessionId}/end`, { method: "POST" }) });
       }

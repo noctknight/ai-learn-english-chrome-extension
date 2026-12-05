@@ -64,7 +64,8 @@ def main() -> int:
         print("计划没有句子")
         return 1
 
-    first = items[0]
+    pending = [i for i in items if not i.get("done")]
+    first = (pending or items)[0]
     # 音画同步：seek 到句尾前一点再播放，验证台词放完才暂停
     seek_to = max((first["end_ms"] - 900) / 1000.0, 0.0)
     duration = int(max(seek_to + 30, first["end_ms"] / 1000.0 + 10))
@@ -179,6 +180,9 @@ def main() -> int:
             card = shadow(page, "r.shadowRoot.getElementById('card').className") or ""
             if "hidden" not in card:
                 break
+        dbg = page.evaluate(
+            "JSON.parse(document.getElementById('ai-english-coach-root').dataset.debug || '{}')")
+        print("DEBUG", json.dumps(dbg, ensure_ascii=False)[:600])
         en = shadow(page, "r.shadowRoot.getElementById('en').innerText") or ""
         paused = page.evaluate("document.getElementById('v').paused")
         stopped_at = (page.evaluate("document.getElementById('v').currentTime") or 0) * 1000
@@ -188,7 +192,7 @@ def main() -> int:
         check("到学习点自动展开", "closed" not in shell_cls, shell_cls)
         status = shadow(page, "r.shadowRoot.getElementById('status').textContent") or ""
         check("展示目标英文", en.strip() == first["english"].strip(), en[:60])
-        check("自动进入语音流程", ("听" in status or "跟读" in status), status)
+        check("自动进入语音流程", ("听" in status or "单词" in status or "跟我读" in status), status)
 
         hist_before = shadow(page, "r.shadowRoot.querySelectorAll('#history li').length") or 0
         check("显示历史学习记录", hist_before > 0, f"{hist_before} 条")

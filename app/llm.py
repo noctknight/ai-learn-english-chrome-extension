@@ -100,50 +100,61 @@ def analyze_line(line: str) -> dict:
 
 # ---------- 音频理解（音频模型） ----------
 
-_SPEECH_SYSTEM = """你是英语口语考官，评估一条跟读录音。用户先朗读目标英文，再口头说出中文意思，顺序可能不同。
+_SPEECH_SYSTEM = """你是英语口语考官，评估一条「整句跟读」录音。学员只念英文，不要求念中文意思。
 
 严格输出 JSON：
 {
  "complete": true/false,
  "heard_english": "你听到的英文",
- "heard_chinese": "你听到的中文",
+ "heard_chinese": "",
  "score": 0-100,
  "grade": "retry|pass|good|perfect",
  "accuracy": 0-100,
  "fluency": 0-100,
  "pronunciation": 0-100,
  "prosody": 0-100,
- "corrections": [{"type": "missing_word|wrong_word|pronunciation|grammar|meaning", "detail": "具体问题，≤30字", "tip": "怎么改，≤20字"}],
+ "corrections": [{"type": "missing_word|wrong_word|pronunciation|grammar", "detail": "具体问题，≤30字", "tip": "怎么改，≤20字"}],
  "overall_feedback": "先鼓励再指出问题，儿童能听懂的一句中文，≤40字"
 }
 
-输出要短：corrections 最多 2 条，heard_english/heard_chinese 只写关键内容，不要复述全文。
+输出要短：corrections 最多 2 条，heard_english 只写关键内容，不要复述全文。
 
 complete 判定：是否把目标英文完整念完。漏 2 个以上实词、只念前半句、明显跳读 → false；口音重但词都念全 → true。
 complete=false 时 score 给 0、grade=retry，corrections 写清楚漏了什么。
 
 打分校准（必须严格遵守，不要凭感觉）：
-- 内容正确、没有明显错误（词都念对、中文意思基本对）→ 60 分，grade=pass。这是及格线，只要没错就给到 60。
+- 内容正确、没有明显错误（词都念对、句子完整）→ 60 分，grade=pass。这是及格线，只要没错就给到 60。
 - 在 60 基础上，流畅（少停顿、不逐词蹦）且发音标准（无明显错音）→ 90 分，grade=good。
 - 在 90 基础上，重音、语调、语速、口音都接近母语 → 100 分，grade=perfect。
-- 出现漏词、错词、语法错误、中文意思错误 → 60 分以下，grade=retry，每个错误单独写进 corrections。
-- 必须先确认录音里有没有中文意思：完全没有说中文、或中文与目标意思不符 → corrections 记一条 meaning，总分不超过 55。
+- 出现漏词、错词、语法错误 → 60 分以下，grade=retry，每个错误单独写进 corrections。
+- 不要因为「没说中文意思」扣分，heard_chinese 留空即可。
 - accuracy/fluency/pronunciation/prosody 四个分项各自 0-100，总分与它们整体表现一致，不要出现分项都很高但总分 40 的矛盾。
 只输出 JSON。"""
 
+_WORD_SYSTEM = """你是英语发音老师，评估一条「单个单词跟读」录音。
 
-def evaluate_speech(target_text: str, audio_bytes: bytes, audio_format: str) -> dict:
-    audio_b64 = base64.b64encode(audio_bytes).decode("ascii")
-    result = chat_json(
-        _SPEECH_SYSTEM,
-        [
-            {"type": "text", "text": f"目标英文：{target_text}\n请按约定 JSON 评估录音。"},
-            {"type": "input_audio", "input_audio": {"data": audio_b64, "format": audio_format}},
-        ],
-        model=settings.audio_model,
-        thinking="disabled",   # 打分不需要长思考，关掉后从 ~70s 降到 ~3s
-    )
+严格输出 JSON：
+{
+ "complete": true/false,
+ "heard_english": "你听到的内容",
+ "score": 0-100,
+ "grade": "retry|pass|good|perfect",
+ "accuracy": 0-100,
+ "fluency": 0-100,
+ "pronunciation": 0-100,
+ "prosody": 0-100,
+ "corrections": [{"type": "wrong_word|pronunciation|missing_word", "detail": "≤24字", "tip": "≤16字"}],
+ "overall_feedback": "一句中文鼓励，≤24字"
+}
 
+判定：
+- 完全没念这个单词、念成别的词 → complete=false，score=0，grade=retry。
+- 念对了但发音不标准 → complete=true，score=60 左右。
+- 发音清楚准确 → 90；接近母语（重音、元音饱满）→ 100。
+只输出 JSON。"""
+
+
+def _normalize_speech_result(result: dict) -> dict:
     def _int(key: str, default: int = 0) -> int:
         try:
             return max(0, min(100, int(result.get(key, default))))
@@ -180,6 +191,50 @@ def evaluate_speech(target_text: str, audio_bytes: bytes, audio_format: str) -> 
         ],
         "overall_feedback": str(result.get("overall_feedback", "")),
     }
+
+
+def evaluate_word_speech(target_word: str, audio_bytes: bytes, audio_format: str) -> dict:
+    """单词级跟读：只判断这个词念没念对，用于「先学单词再学整句」。"""
+    audio_b64 = base64.b64encode(audio_bytes).decode("ascii")
+    result = chat_json(
+        _WORD_SYSTEM,
+        [
+            {"type": "text", "text": f"目标单词：{target_word}\n请按约定 JSON 评估录音。"},
+            {"type": "input_audio", "input_audio": {"data": audio_b64, "format": audio_format}},
+        ],
+        model=settings.audio_model,
+        thinking="disabled",
+    )
+    out = _normalize_speech_result(result)
+    return {
+        "word": target_word,
+        "complete": out["complete"],
+        "recognized_english": out["recognized_english"],
+        "score": out["score"],
+        "grade": out["grade"],
+        "accuracy": out["accuracy"],
+        "fluency": out["fluency"],
+        "pronunciation": out["pronunciation"],
+        "prosody": out["prosody"],
+        "corrections": out["corrections"],
+        "overall_feedback": out["overall_feedback"],
+    }
+
+
+def evaluate_speech(target_text: str, audio_bytes: bytes, audio_format: str) -> dict:
+    audio_b64 = base64.b64encode(audio_bytes).decode("ascii")
+    result = chat_json(
+        _SPEECH_SYSTEM,
+        [
+            {"type": "text", "text": f"目标英文：{target_text}\n请按约定 JSON 评估录音。"},
+            {"type": "input_audio", "input_audio": {"data": audio_b64, "format": audio_format}},
+        ],
+        model=settings.audio_model,
+        thinking="disabled",   # 打分不需要长思考，关掉后从 ~70s 降到 ~3s
+    )
+
+    return _normalize_speech_result(result)
+
 
 
 # ---------- 中文释义 TTS ----------

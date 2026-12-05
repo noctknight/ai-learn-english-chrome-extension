@@ -18,6 +18,15 @@ class Settings(BaseSettings):
     # 兼容旧字段
     llm_model: str = "deepseek-v4-1-flash-261017"
 
+    # 跟读学习 Agent（多轮）：填了 agent_id 就走 /bots/chat/completions
+    agent_id: str = ""
+    agent_env_id: str = ""
+    agent_base_url: str = ""
+    agent_api_key: str = ""
+    agent_history_turns: int = 6
+    # MA 会话一轮的超时（含沙箱冷启动）
+    agent_timeout_seconds: float = 45.0
+
     llm_timeout_seconds: float = 60.0
     llm_enabled: bool = False
 

@@ -93,6 +93,11 @@
         backdrop-filter: blur(10px); overflow: hidden;
       }
       .shell.armed { visibility: visible; }
+      .shell.compact { padding: 12px 14px 10px; gap: 8px; border-radius: 14px; }
+      .shell.compact .en { font-size: 21px; margin: 6px 0; }
+      .shell.compact .card { padding: 12px 12px 10px; }
+      .shell.compact .body { gap: 10px; }
+      .shell.compact .list li { padding: 6px 8px; }
       .shell.closed { display: none; }
       .bubble { all: unset; position: fixed; right: 18px; top: 50%; transform: translateY(-50%);
         z-index: 2147483601;
@@ -221,33 +226,57 @@
   const $ = (id) => shadow.getElementById(id);
 
   // ---------- 位置：给面板腾出位置，画面整体缩到左侧，谁也不压谁 ----------
+  // 真实播放页里 <video> 外面还套着播放器容器，只缩 video 会留黑边、控件层也不跟着缩，
+  // 所以向上找一层“接近视口宽”的容器，缩它。
+  function playerBox() {
+    const v = findVideo();
+    if (!v) return null;
+    let el = v;
+    for (let i = 0; i < 4 && el; i++) {
+      el = el.parentElement;
+      if (!el || el === document.body) break;
+      const r = el.getBoundingClientRect();
+      if (r.width >= window.innerWidth * 0.6) return el;
+    }
+    return v;
+  }
+
+  function isFullscreen() {
+    return Boolean(document.fullscreenElement || document.webkitFullscreenElement || document.mozFullScreenElement);
+  }
+
   function rememberVideoStyle(v) {
     if (v.dataset.coachStyle) return;
     v.dataset.coachStyle = JSON.stringify({
       width: v.style.width, maxWidth: v.style.maxWidth, left: v.style.left,
       right: v.style.right, marginLeft: v.style.marginLeft,
       marginRight: v.style.marginRight, objectFit: v.style.objectFit,
+      transform: v.style.transform,
     });
   }
 
   function applyVideoInset(px) {
-    const v = findVideo();
-    if (!v) return;
+    const box = playerBox();
+    if (!box) return;
     const target = `calc(100vw - ${px}px)`;
-    if (v.style.getPropertyValue("max-width") === target) return;
-    rememberVideoStyle(v);
-    v.style.setProperty("max-width", target, "important");
-    v.style.setProperty("width", target, "important");
-    v.style.setProperty("left", "0", "important");
-    v.style.setProperty("right", "auto", "important");
-    v.style.setProperty("margin-left", "0", "important");
-    v.style.setProperty("margin-right", "auto", "important");
-    // 尺寸变了要保住画面比例，避免被拉伸
-    v.style.setProperty("object-fit", "contain", "important");
+    if (box.style.getPropertyValue("width") === target) return;
+    rememberVideoStyle(box);
+    box.style.setProperty("width", target, "important");
+    box.style.setProperty("max-width", target, "important");
+    box.style.setProperty("left", "0", "important");
+    box.style.setProperty("right", "auto", "important");
+    box.style.setProperty("margin-left", "0", "important");
+    box.style.setProperty("margin-right", "auto", "important");
+    const v = findVideo();
+    if (v && v !== box) {
+      v.style.setProperty("width", "100%", "important");
+      v.style.setProperty("max-width", "100%", "important");
+      v.style.setProperty("object-fit", "contain", "important");
+    }
   }
 
   function clearVideoInset() {
-    const v = findVideo();
+    const v = playerBox() || findVideo();
     if (!v || !v.dataset.coachStyle) return;
     const s = JSON.parse(v.dataset.coachStyle);
     const restore = (k, val) => (val ? v.style.setProperty(k, val) : v.style.removeProperty(k));
@@ -258,28 +287,46 @@
     restore("margin-left", s.marginLeft);
     restore("margin-right", s.marginRight);
     restore("object-fit", s.objectFit);
+    restore("transform", s.transform);
     delete v.dataset.coachStyle;
+    const inner = findVideo();
+    if (inner && inner !== v) {
+      inner.style.removeProperty("width");
+      inner.style.removeProperty("max-width");
+      inner.style.removeProperty("object-fit");
+    }
   }
 
   const GAP = 12;
 
   function layout() {
     const vw = window.innerWidth;
-    const v = findVideo();
-    $("shell").style.right = "auto";
+    const vh = window.innerHeight;
+    const shell = $("shell");
+    shell.style.right = "auto";
 
-    // 面板宽度随窗口走：窄屏不低于 380，宽屏不超 720
-    const width = Math.round(Math.min(720, Math.max(380, vw * 0.34)));
-    const closed = $("shell").classList.contains("closed");
+    // 宽度按窗口比例走，窄窗口有下限，超宽屏不无限变宽
+    const ratio = vw < 1100 ? 0.42 : 0.34;
+    const width = Math.round(Math.min(720, Math.max(340, vw * ratio)));
+    const closed = shell.classList.contains("closed");
+    const fs = isFullscreen();
 
-    if (v && !closed) {
-      applyVideoInset(width + GAP * 2);   // 画面让出面板宽度
-    } else {
+    if (fs) {
+      // 全屏播放器里动容器会黑屏，改成半透明覆盖在右侧
       clearVideoInset();
+      shell.style.width = Math.round(Math.min(560, Math.max(320, vw * 0.28))) + "px";
+      shell.style.left = Math.max(0, vw - Math.round(Math.min(560, Math.max(320, vw * 0.28)))) - GAP + "px";
+    } else {
+      if (!closed) applyVideoInset(width + GAP * 2);
+      else clearVideoInset();
+      shell.style.width = width + "px";
+      shell.style.left = Math.max(0, vw - width - GAP) + "px";
     }
 
-    $("shell").style.width = width + "px";
-    $("shell").style.left = Math.max(0, vw - width - GAP) + "px";
+    // 窗口矮时收紧留白，避免内容被压扁到看不清
+    shell.classList.toggle("compact", vh < 720);
+    shell.style.top = (vh < 620 ? 6 : 12) + "px";
+    shell.style.bottom = (vh < 620 ? 8 : 76) + "px";
   }
 
   window.addEventListener("resize", layout);
@@ -524,6 +571,7 @@
     const brief = await send({ type: "BRIEF", itemId: item.id });
     if (!brief || !brief.ok || state.activeItem !== item) return;
     const d = brief.data;
+    state.briefs[item.id] = d;
     const badges = [];
     if (d.cefr) badges.push(`<span>${escapeHtml(d.cefr)}</span>`);
     if (d.ielts) badges.push(`<span>雅思 ${escapeHtml(d.ielts)}</span>`);
@@ -562,6 +610,71 @@
     retry: "还差一点", pass: "通过", good: "很好", perfect: "完美",
   };
 
+  const WORD_PASS = 60;
+
+  // 先学单词：每个词先听示范，再跟读，最多两遍，全部过完才进整句
+  async function drillWords(item, alive) {
+    const brief = state.briefs[item.id];
+    const words = ((brief && brief.words) || [])
+      .filter((w) => w && w.word)
+      .slice(0, 3);
+    if (!words.length) return true;
+
+    for (let i = 0; i < words.length; i++) {
+      if (!alive()) return false;
+      const w = words[i];
+      const meaning = w.meaning ? `（${w.meaning}）` : "";
+      setStatus(`单词 ${i + 1}/${words.length}：${w.word}${meaning}`);
+      await speak(w.word, "en");
+      if (!alive()) return false;
+
+      let ok = false;
+      for (let t = 0; t < 2 && !ok; t++) {
+        setStatus(`跟我读：${w.word}${t ? "（再来一次）" : ""}`);
+        await sleep(400);
+        if (!alive()) return false;
+
+        let rec;
+        try {
+          rec = await recordWithVAD();
+        } catch (err) {
+          setStatus("麦克风不可用，点“重读一遍”手动重试", true);
+          return false;
+        }
+        if (!alive()) return false;
+        if (!rec.spoke || rec.blob.size < 3000) {
+          setStatus("没听到声音，再大声一点");
+          continue;
+        }
+
+        setStatus(`评分中：${w.word}`);
+        const resp = await send({
+          type: "SUBMIT_WORD",
+          sessionId: state.sessionId,
+          planItemId: item.id,
+          word: w.word,
+          studyMs: rec.studyMs,
+          audioBase64: toBase64(new Uint8Array(await rec.blob.arrayBuffer())),
+        });
+        if (!alive()) return false;
+        if (!resp || !resp.ok) {
+          setStatus("单词评分失败：" + (resp?.error || "未知错误"), true);
+          return false;
+        }
+        const d = resp.data;
+        ok = d.passed;
+        if (ok) {
+          setStatus(`单词 ${w.word}：${d.score} 分 ✓`);
+        } else {
+          const fix = (d.corrections || [])[0];
+          setStatus(`单词 ${w.word}：${d.score} 分 —— ${fix ? (fix.tip || fix.detail) : "再清晰一点"}`);
+        }
+      }
+      await sleep(400);
+    }
+    return true;
+  }
+
   async function runCycle(item) {
     const token = ++state.cycleToken;
     state.running = true;
@@ -570,21 +683,22 @@
 
     const alive = () => token === state.cycleToken && state.activeItem === item;
 
-    setStatus("听我读一遍…");
-    await speak(item.english, "en");
+    // 拆词结果可能还没回来，先等它，再进入单词阶段
+    if (!state.briefs[item.id]) await loadBrief(item);
     if (!alive()) return;
 
-    if (item.chinese) {
-      setStatus("再听中文意思…");
-      await speak(item.chinese.replace(/[，。！？、]/g, "，"), "zh");
-      if (!alive()) return;
-    }
+    const wordsDone = await drillWords(item, alive);
+    if (!alive() || !wordsDone) return;
+
+    setStatus("听整句…");
+    await speak(item.english, "en");
+    if (!alive()) return;
 
     let attempt = 0;
     let last = null;
     while (attempt < 3) {
       attempt += 1;
-      setStatus(attempt === 1 ? "请跟读，读完停一下" : `再来一次（第 ${attempt} 遍）`);
+      setStatus(attempt === 1 ? "整句跟读，读完停一下" : `整句再来（第 ${attempt} 遍）`);
       await sleep(500);
       if (!alive()) return;
 
@@ -693,7 +807,11 @@
         resumeVideo();
       }, 2600);
     } else {
-      setStatus("再读一遍会更好", true);
+      if (d.next_action === "drill_word" && d.focus_word) {
+        setStatus(`先补 ${d.focus_word} 这个单词，再点重读`, true);
+      } else {
+        setStatus("再读一遍会更好", true);
+      }
       $("record").disabled = false;
       $("record").textContent = "再读一遍";
     }
@@ -741,32 +859,51 @@
     state.lastT = t;
     const jumped = Math.abs(t - prev) > 2000;   // 拖动进度条，不当作“跨过句尾”
 
-    // 每秒刷新一次“下一句还有多久”，让状态可见（也方便确认计时确实在跑）
+    const fire = (item) => {
+      state.triggered.add(item.id);
+      state.activeItem = item;
+      v.pause();
+      if ($("shell").classList.contains("closed")) setCollapsed(false, false);
+      showCard(item);
+      runCycle(item);
+    };
+
+    // 每秒刷新一次“下一句还有多久”，同时把状态挂到 DOM 上方便排查
     if (!state.lastHint || Date.now() - state.lastHint > 1000) {
       state.lastHint = Date.now();
       const next = state.items.find((i) => !i.done && !state.triggered.has(i.id));
       $("idle").textContent = next
         ? `下一句 ${fmt(next.start_ms)} · 还剩 ${Math.max(0, Math.round(((next.end_ms || next.start_ms) - t) / 1000))} 秒`
         : "这部片的句子都学过了";
+      host.dataset.debug = JSON.stringify({
+        t: Math.round(t / 1000), prev: Math.round(prev / 1000), jumped,
+        videos: document.querySelectorAll("video").length,
+        items: state.items.length, active: state.activeItem && state.activeItem.id,
+        next: next && next.id, paused: v.paused,
+      });
     }
 
+    let lateItem = null;
+    let lateEnd = 0;
     for (const item of state.items) {
       if (item.done || state.triggered.has(item.id)) continue;
       // 音画同步：等这句原声台词播完再暂停，避免在句首就打断
       const end = item.end_ms && item.end_ms > item.start_ms ? item.end_ms : item.start_ms + 1200;
-      // 正常播放用跨点判断（tick 被节流也不会漏），同时保留一个窄窗口兜底
       const crossed = !jumped && prev < end && t >= end && t - end <= 5000;
       const inside = !jumped && t >= end && t <= end + 1500;
       if (crossed || inside) {
-        state.triggered.add(item.id);
-        state.activeItem = item;
-        v.pause();
-        if ($("shell").classList.contains("closed")) setCollapsed(false, false);
-        showCard(item);
-        runCycle(item);
+        fire(item);
         return;
       }
+      // 补触发：计划还在加载、页面卡顿或 tick 被节流时会整段错过句尾窗口，
+      // 只要还没播远就补上，别让这一句永远学不到
+      if (!jumped && t > end && t - end <= 15000) {
+        if (end > lateEnd) { lateEnd = end; lateItem = item; }
+      } else if (!jumped && t > end + 15000) {
+        state.triggered.add(item.id);   // 早就播过去了，跳过这句，别堵住后面的
+      }
     }
+    if (lateItem) fire(lateItem);
   }
 
   setInterval(tick, 250);

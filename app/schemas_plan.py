@@ -125,6 +125,23 @@ class AttemptResult(BaseModel):
     words: list[dict] = []
     grammar: list[dict] = []
     overall_feedback: str = ""
+    next_action: str = ""        # drill_word / repeat_sentence / advance（MA 教练给的下一步）
+    focus_word: str = ""         # 该回头补的单词
+
+
+class WordAttemptResult(BaseModel):
+    word: str
+    complete: bool = True
+    score: int
+    grade: str = "retry"
+    passed: bool
+    recognized_english: str = ""
+    accuracy: int = 0
+    fluency: int = 0
+    pronunciation: int = 0
+    prosody: int = 0
+    corrections: list[dict] = []
+    overall_feedback: str = ""
 
 
 class SessionEndOut(BaseModel):

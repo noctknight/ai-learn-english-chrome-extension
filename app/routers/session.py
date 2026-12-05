@@ -6,10 +6,13 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
 from .. import llm
+from ..agent import coach
 from ..database import get_db
 from ..learning.levels import get_brief
 from ..models import LearningMemory, LearningPlan, PlanItem, StudySession
-from ..schemas_plan import (AttemptResult, PlanItemOut, SessionEndOut, SessionStartOut)
+from ..schemas_plan import (
+    AttemptResult, PlanItemOut, SessionEndOut, SessionStartOut, WordAttemptResult,
+)
 from ..worker.local_worker import enqueue_study_event
 
 router = APIRouter(tags=["sessions"])
@@ -68,7 +71,7 @@ async def submit_attempt(
     audio_format = (audio.filename or "").rsplit(".", 1)[-1].lower() or "wav"
 
     try:
-        verdict = llm.evaluate_speech(item.english, audio_bytes, audio_format)
+        verdict = coach.evaluate(db, session.id, item.english, audio_bytes, audio_format)
     except llm.JudgeError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
@@ -93,6 +96,8 @@ async def submit_attempt(
             pronunciation=verdict["pronunciation"], prosody=verdict["prosody"],
             corrections=verdict["corrections"],
             overall_feedback=verdict["overall_feedback"] or "这句还没念完整，再听一遍跟着读。",
+            next_action=verdict.get("next_action", ""),
+            focus_word=verdict.get("focus_word", ""),
         )
 
     score = verdict["score"]
@@ -145,6 +150,52 @@ async def submit_attempt(
         corrections=verdict["corrections"],
         level={"cefr": brief["cefr"], "ielts": brief["ielts"], "gre_words": brief["gre_words"]},
         words=brief["words"], grammar=brief["grammar"],
+        overall_feedback=verdict["overall_feedback"],
+    )
+
+
+@router.post("/sessions/{session_id}/word", response_model=WordAttemptResult)
+async def submit_word(
+    session_id: int,
+    plan_item_id: int = Form(...),
+    word: str = Form(...),
+    study_ms: int = Form(0),
+    audio: UploadFile = File(..., description="用户跟读单词的录音"),
+    db: Session = Depends(get_db),
+):
+    """单词级跟读：先学单词阶段用，只判这一个词念对没念对，不动句子进度。"""
+    session = db.get(StudySession, session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="会话不存在")
+    item = db.get(PlanItem, plan_item_id)
+    if not item or item.plan_id != session.plan_id:
+        raise HTTPException(status_code=404, detail="计划项不存在")
+    word = (word or "").strip()
+    if not word:
+        raise HTTPException(status_code=400, detail="单词为空")
+
+    audio_bytes = await audio.read()
+    if not audio_bytes:
+        raise HTTPException(status_code=400, detail="音频内容为空")
+    audio_format = (audio.filename or "").rsplit(".", 1)[-1].lower() or "wav"
+
+    try:
+        verdict = coach.evaluate_word(db, session.id, word, audio_bytes, audio_format)
+    except llm.JudgeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    return WordAttemptResult(
+        word=word,
+        complete=verdict["complete"],
+        score=verdict["score"],
+        grade=verdict["grade"],
+        passed=verdict["complete"] and verdict["score"] >= 60,
+        recognized_english=verdict["recognized_english"],
+        accuracy=verdict["accuracy"],
+        fluency=verdict["fluency"],
+        pronunciation=verdict["pronunciation"],
+        prosody=verdict["prosody"],
+        corrections=verdict["corrections"],
         overall_feedback=verdict["overall_feedback"],
     )
 

@@ -22,11 +22,32 @@ Chrome 插件 (extension/)          FastAPI (app/)                本地存储
 |---|---|---|
 | 计划规划 ReAct、单句难度分析、主对话 | `deepseek-v4-1-flash-261017` | `VOCAB_CHAT_MODEL` |
 | 跟读录音转写、发音/中文释义判断、完整性判断 | `doubao-seed-2-1-lite-260915` | `VOCAB_AUDIO_MODEL` |
+| 跟读后的教学决策（过不过、要不要回头补单词、怎么鼓励） | **方舟 Managed Agents**：`movie-english-coach` | `VOCAB_AGENT_ID` |
 | 英文标准发音、中文释义播报 | 浏览器 `speechSynthesis`（Web Speech API） | 插件内 `pickVoice()` |
 
 文本与音频模型走火山引擎方舟 OpenAI 兼容接口，`VOCAB_LLM_BASE_URL=https://ark.cn-beijing.volces.com/api/v3`。
 
 > 方舟 `/audio/speech` 在当前账号下对所有 voice 均返回 404、`/v3/models` 也没有 TTS 模型，故 TTS 改用浏览器原生语音合成：英文优先 `Samantha / Ava / Allison / Alex / Google US English`，中文优先 `Tingting / Meijia / Google 普通话`，缺少对应语种 voice 时直接跳过不硬读。
+
+## Managed Agents 学习教练（MA）
+
+管理 Agent 不是零代码应用（`/bots/chat/completions`），而是 `POST /api/v3/agents` 创建、靠「会话 + 事件流」调用：
+
+```bash
+./.venv/bin/python scripts/create_agent.py          # 创建 agent + 云沙箱环境，写回 .env
+./.venv/bin/python scripts/create_agent.py --show   # 看当前 agent / env
+./scripts/service.sh restart                        # 让后端读到新的 VOCAB_AGENT_ID
+```
+
+脚本自动完成三件事：建 Agent（`name=movie-english-coach`，`model.id=$VOCAB_AUDIO_MODEL`，system 里写死「拆词 → 判读 → 决策」与 60/90/100 校准）、建云沙箱 `environment`（MA 会话必须带 `environment_id`）、把 `VOCAB_AGENT_ID` / `VOCAB_AGENT_ENV_ID` 写进 `.env`。
+
+运行时分两层（`app/agent/ma.py` + `app/agent/coach.py`）：
+
+1. `POST /sessions/{id}/attempt` 先用音频模型听写并给分项（2~3 秒）；
+2. 把这个结果连同本会话最近几条学习记录交给 MA 会话（`study_sessions.ma_session_id` 一对一，天然多轮记忆），agent 返回 JSON：最终分、`corrections`、`next_action`（`drill_word` / `repeat_sentence` / `advance`）、`focus_word`；
+3. MA 超时或报错时自动退回纯音频打分，学习不中断。
+
+> MA 的 `user.message` 只接受文本内容块，实测 `input_audio` / `audio` 均返回 400，所以**音频理解仍走 `/chat/completions`**，MA 负责「学完这句下一步干什么」的判断与话术。
 
 ## 快速开始
 
@@ -111,7 +132,8 @@ cat data/events/$(date +%F).jsonl            # 逐条学习事件
 | GET | `/plans/{id}` | 计划详情与句子 |
 | GET | `/plans/items/{item_id}/brief` | 单句学习要点：CEFR / 雅思 / GRE / 单词 / 语法（按原文缓存） |
 | POST | `/plans/{id}/start` | 开始会话，返回全部句子与进度 |
-| POST | `/sessions/{id}/attempt` | 上传跟读录音：先判完整性，完整才评分并写学习记忆 |
+| POST | `/sessions/{id}/attempt` | 上传整句跟读录音：先判完整性，完整才评分并写学习记忆 |
+| POST | `/sessions/{id}/word` | 上传单词跟读录音：先学单词阶段用，只判这个词，不动句子进度 |
 | POST | `/sessions/{id}/end` | 结束会话，汇总时长与得分 |
 | GET | `/learning/profile` | 当前水平：均分、通过率、目标词数、建议间隔 |
 | GET | `/learning/today` | 今日跟读句数与均分 |
@@ -144,9 +166,20 @@ cat data/events/$(date +%F).jsonl            # 逐条学习事件
 | 没有明显错误（可能带口音、语速偏慢） | 60 | `pass` 通过 |
 | 流畅且发音标准 | 90 | `good` 很好 |
 | 重音、语调、语速、口音接近母语 | 100 | `perfect` 完美 |
-| 漏词、错词、语法错、中文意思说错 | <60 | `retry` 需要再练 |
+| 漏词、错词、语法错 | <60 | `retry` 需要再练 |
 
 未念完整（漏 2 个以上实词、只念半句、跳读）直接返回 `complete=false`，分数记 0、不打分、不推进进度，插件端重播重录。
+
+**只评英文**：不再要求复述中文意思，也不因为「没说中文」扣分；`heard_chinese` 字段保留但恒为空。
+
+## 语音学习流程
+
+一到学习点，面板按固定顺序走，全程语音、不用点按钮：
+
+1. **先学单词**：取这句的重点词（最多 3 个，来自 `/plans/items/{id}/brief`），每个词先英文播报示范，再让用户跟读，`/sessions/{id}/word` 判分，没念对最多再读一遍，念完再进下一个词；
+2. **再学整句**：整句英文播报示范 → 跟读 → `/sessions/{id}/attempt` 判完整性并打分；
+3. **不念中文**：中文释义只显示在面板上，不要求说出来，也不算分；
+4. 结果里如果 MA 教练判定「某个词反复错」，状态栏会提示先补这个词再重读整句。
 
 ## 数据模型
 
