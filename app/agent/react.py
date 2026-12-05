@@ -147,20 +147,21 @@ _RUDE_RE = re.compile(
 )
 
 
-def _score_line(cue: dict) -> int:
-    """给一句台词的可跟读程度打分（越高越合适）。"""
+def _score_line(cue: dict, word_range: tuple[int, int] = (5, 14)) -> int:
+    """给一句台词的可跟读程度打分（越高越合适）；word_range 随学生水平变化。"""
     en = (cue.get("english") or "").strip()
     if not en:
         return -999
     words = _WORD_RE.findall(en)
     n = len(words)
+    lo, hi = word_range
     score = 0
-    if 5 <= n <= 14:
+    if lo <= n <= hi:
         score += 40
-    elif 4 <= n <= 18:
+    elif max(1, lo - 1) <= n <= hi + 4:
         score += 20
     else:
-        score -= 20
+        score -= 25
     if en[-1] in ".!?":
         score += 10          # 句子完整
     if cue.get("chinese"):
@@ -180,13 +181,25 @@ def _score_line(cue: dict) -> int:
     return score
 
 
-def bucket_candidates(timeline: list[dict], interval_ms: int, min_score: int = 20) -> list[dict]:
-    """把全片按时间切成等长窗口，每个窗口挑一句最优候选，保证均匀覆盖。"""
+def bucket_candidates(
+    timeline: list[dict],
+    interval_ms: int,
+    min_score: int = 10,
+    word_range: tuple[int, int] = (5, 14),
+    exclude_start_ms: set[int] | None = None,
+) -> list[dict]:
+    """把全片按时间切成等长窗口，每个窗口挑一句最优候选，保证均匀覆盖。
+
+    word_range 控制目标句长（随学生水平调整），exclude_start_ms 用于跳过已学过的句子。
+    """
+    exclude = exclude_start_ms or set()
     buckets: dict[int, dict] = {}
     for cue in timeline:
         if not cue.get("english") or not cue.get("chinese"):
             continue
-        score = _score_line(cue)
+        if cue["start_ms"] in exclude:
+            continue
+        score = _score_line(cue, word_range)
         if score < min_score:
             continue
         key = int(cue["start_ms"] // interval_ms)

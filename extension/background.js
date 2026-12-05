@@ -25,6 +25,18 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         const q = new URLSearchParams({ title: msg.title });
         return sendResponse({ ok: true, data: await apiFetch(`/plans/match?${q}`) });
       }
+      if (msg.type === "NEXT_PLAN") {
+        const q = new URLSearchParams({ title: msg.title });
+        return sendResponse({ ok: true, data: await apiFetch(`/plans/next?${q}`) });
+      }
+      if (msg.type === "HISTORY") {
+        const q = new URLSearchParams({ limit: String(msg.limit || 20) });
+        if (msg.planId) q.set("plan_id", String(msg.planId));
+        return sendResponse({ ok: true, data: await apiFetch(`/learning/history?${q}`) });
+      }
+      if (msg.type === "TODAY") {
+        return sendResponse({ ok: true, data: await apiFetch("/learning/today") });
+      }
       if (msg.type === "START_SESSION") {
         return sendResponse({ ok: true, data: await apiFetch(`/plans/${msg.planId}/start`, { method: "POST" }) });
       }

@@ -1,19 +1,20 @@
 #!/usr/bin/env python3
 """Chrome 插件端到端自测。
 
-用 Playwright 起一个假的 iqiyi 页面（带可 seek 的静音音轨），加载 extension/，
-验证整条链路：片名匹配 → 到点暂停 → 卡片展示 → 录音 → 上传评分 → 结果回显。
+用 Playwright 起一个假的 iqiyi 页面（带可 seek 的静音音轨），加载 extension/，验证：
+画像读取 → 计划匹配/新建 → 右侧面板布局 → 到点暂停 → 卡片 → 录音 → 评分 → 历史。
 
 依赖（不写入项目 requirements）：
     pip install playwright && playwright install chromium
 
 用法：
-    python scripts/e2e_extension.py --plan-id 1 --api http://127.0.0.1:8000
+    python scripts/e2e_extension.py --movie 疯狂动物城
 """
 import argparse
 import json
 import sys
 import tempfile
+import urllib.parse
 import urllib.request
 import wave
 from pathlib import Path
@@ -30,7 +31,7 @@ HTML = """<!doctype html>
 
 
 def http_json(url: str):
-    with urllib.request.urlopen(url, timeout=15) as resp:
+    with urllib.request.urlopen(url, timeout=30) as resp:
         return json.load(resp)
 
 
@@ -45,16 +46,23 @@ def make_silence(path: Path, seconds: int):
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--api", default="http://127.0.0.1:8000")
-    ap.add_argument("--plan-id", type=int, default=1)
+    ap.add_argument("--movie", default="疯狂动物城", help="后端片名，用于取计划")
+    ap.add_argument("--page-title", default="", help="页面显示的片名，默认同 --movie")
     ap.add_argument("--headed", action="store_true", help="显示浏览器窗口（默认新版无头，同样能加载扩展）")
-    ap.add_argument("--page-title", default="", help="页面模拟的片名，默认用计划标题；可传中文名验证别名匹配")
     args = ap.parse_args()
 
-    plan = http_json(f"{args.api}/plans/{args.plan_id}")
+    page_title = args.page_title or args.movie
+    info = http_json(f"{args.api}/plans/next?title={urllib.parse.quote(page_title)}")
+    plan_id = info.get("plan_id")
+    if not plan_id:
+        print("没有可用计划：", info)
+        return 1
+    plan = http_json(f"{args.api}/plans/{plan_id}")
     items = plan["items"]
     if not items:
-        print("计划没有句子，先调用 /plans/generate")
+        print("计划没有句子")
         return 1
+
     first = items[0]
     seek_to = (first["start_ms"] + 100) / 1000.0
     duration = int(max(seek_to + 30, first["end_ms"] / 1000.0 + 10))
@@ -63,7 +71,7 @@ def main() -> int:
     wav_path = tmp / "media.wav"
     make_silence(wav_path, duration)
     wav_bytes = wav_path.read_bytes()
-    page_html = HTML.format(title=args.page_title or plan["title"])
+    page_html = HTML.format(title=page_title)
 
     from playwright.sync_api import sync_playwright
 
@@ -104,7 +112,7 @@ def main() -> int:
     with sync_playwright() as p:
         ctx = p.chromium.launch_persistent_context(
             str(tmp / "profile"),
-            channel="chromium",          # 用完整 chromium 的新版无头，扩展才会加载
+            channel="chromium",          # 完整 chromium 的新版无头才加载扩展
             headless=not args.headed,
             args=[f"--disable-extensions-except={EXT_DIR}", f"--load-extension={EXT_DIR}",
                   "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream",
@@ -116,8 +124,18 @@ def main() -> int:
         page.goto("https://www.iqiyi.com/v_test.html")
         page.wait_for_timeout(5000)
 
-        bar = shadow(page, "r.shadowRoot.getElementById('status').textContent") or ""
-        check("片名匹配并创建会话", plan["title"] in bar and f"{len(items)} 句" in bar, bar)
+        title = shadow(page, "r.shadowRoot.getElementById('title').textContent") or ""
+        sub = shadow(page, "r.shadowRoot.getElementById('sub').innerText") or ""
+        check("读取画像并创建会话", plan["title"] in title and f"{len(items)}" in title,
+              f"{title} | {sub.replace(chr(10), ' ')}")
+
+        box = shadow(page, "JSON.stringify(r.shadowRoot.getElementById('shell').getBoundingClientRect())")
+        rect = json.loads(box) if box else {}
+        check("面板占满右侧区域", rect.get("width", 0) >= 340 and rect.get("x", 0) > 300,
+              f"x={round(rect.get('x', 0))} w={round(rect.get('width', 0))}")
+
+        next_items = shadow(page, "r.shadowRoot.querySelectorAll('#next li').length") or 0
+        check("显示下一步计划", next_items > 0, f"{next_items} 条")
 
         page.evaluate("const v=document.getElementById('v'); v.pause();"
                       f"v.currentTime={seek_to};")
@@ -125,8 +143,11 @@ def main() -> int:
         card = shadow(page, "r.shadowRoot.getElementById('card').className") or ""
         en = shadow(page, "r.shadowRoot.getElementById('en').innerText") or ""
         paused = page.evaluate("document.getElementById('v').paused")
-        check("到点暂停并弹出卡片", "show" in card and paused, f"paused={paused}")
+        check("到点暂停并弹出卡片", "hidden" not in card and paused, f"paused={paused}")
         check("展示目标英文", en.strip() == first["english"].strip(), en[:60])
+
+        hist_before = shadow(page, "r.shadowRoot.querySelectorAll('#history li').length") or 0
+        check("显示历史学习记录", hist_before > 0, f"{hist_before} 条")
 
         shadow(page, "r.shadowRoot.getElementById('record').click()")
         page.wait_for_timeout(2000)

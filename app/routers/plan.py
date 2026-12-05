@@ -10,7 +10,9 @@ from .. import llm
 from ..agent.react import run_plan_agent
 from ..database import get_db
 from ..models import LearningPlan, PlanItem
-from ..schemas_plan import MatchOut, PlanGenerateRequest, PlanGenerateResponse, PlanItemOut, PlanOut
+from ..schemas_plan import (
+    MatchOut, NextPlanOut, PlanGenerateRequest, PlanGenerateResponse, PlanItemOut, PlanOut,
+)
 
 router = APIRouter(prefix="/plans", tags=["plans"])
 
@@ -132,21 +134,151 @@ def _match_score(plan: LearningPlan, query: str) -> int:
     return best
 
 
-@router.get("/match", response_model=MatchOut)
-def match_plan(title: str, db: Session = Depends(get_db)):
-    """按影片名匹配已有计划（Chrome 插件打开爱奇艺时调用，支持中英文与站点标题）。"""
+def _best_plan(db: Session, title: str) -> LearningPlan | None:
     query = _norm_title(title)
     if not query:
-        return MatchOut(matched=False)
+        return None
     best_plan, best_score = None, 0
     for plan in db.query(LearningPlan).order_by(LearningPlan.id.desc()).all():
         score = _match_score(plan, query)
         if score > best_score:
             best_plan, best_score = plan, score
-    if not best_plan:
+    return best_plan
+
+
+@router.get("/match", response_model=MatchOut)
+def match_plan(title: str, db: Session = Depends(get_db)):
+    """按影片名匹配已有计划（Chrome 插件打开爱奇艺时调用，支持中英文与站点标题）。"""
+    plan = _best_plan(db, title)
+    if not plan:
         return MatchOut(matched=False)
-    return MatchOut(
-        matched=True, plan_id=best_plan.id, title=best_plan.title, item_count=best_plan.item_count
+    return MatchOut(matched=True, plan_id=plan.id, title=plan.title, item_count=plan.item_count)
+
+
+@router.get("/next", response_model=NextPlanOut)
+def next_plan(title: str, force_new: bool = False, db: Session = Depends(get_db)):
+    """打开影片时调用：读历史判断水平，未学完就续学，学完则按当前能力生成新计划。
+
+    - resume：同一部片还有没学完的句子，直接接着学；
+    - new：已学完（或 force_new），排除学过的句子，按画像的词长区间与间隔重新选句；
+    - exhausted：全片可用句都学过了。
+    """
+    from pathlib import Path
+
+    from ..agent.react import bucket_candidates
+    from ..learning.profile import build_profile
+    from ..subtitles import service as sub
+
+    profile = build_profile(db)
+    plan = _best_plan(db, title)
+    if plan is None:
+        raise HTTPException(status_code=404, detail="这部影片还没有学习计划，请先用 /plans/generate 生成")
+
+    pending = [i for i in plan.items if not i.done]
+    if pending and not force_new:
+        return NextPlanOut(
+            mode="resume", plan_id=plan.id, title=plan.title,
+            item_count=plan.item_count, profile=profile.to_dict(),
+            note=f"上次还剩 {len(pending)} 句没学完，接着来",
+        )
+
+    # 取时间轴（优先用已下载的字幕文件，避免重复下载）
+    sub_path = Path(plan.subtitle_path) if plan.subtitle_path else None
+    if sub_path and sub_path.exists():
+        timeline = sub.parse_srt(sub_path)
+    else:
+        _, timeline = sub.fetch_timeline(plan.tmdb_id, "movie", title_hint=str(plan.tmdb_id))
+
+    if not timeline:
+        raise HTTPException(status_code=422, detail="字幕时间轴为空，无法生成计划")
+
+    # 复习项：试过但没通过、最好成绩偏低的句子优先回炉
+    review_src = [i for i in plan.items if i.attempts > 0 and not i.done and i.best_score < 60]
+    review_src.sort(key=lambda i: i.best_score)
+    review_quota = max(2, round(len(plan.items) * 0.15)) if plan.items else 2
+    review_src = review_src[:review_quota]
+
+    done_starts = {i.start_ms for i in plan.items if i.done}
+    busy = done_starts | {i.start_ms for i in review_src}
+    fresh = bucket_candidates(
+        timeline,
+        int(profile.interval_minutes * 60_000),
+        word_range=tuple(profile.target_words),
+        exclude_start_ms=busy,
+    )
+
+    if not fresh and not review_src:
+        return NextPlanOut(
+            mode="exhausted", plan_id=plan.id, title=plan.title,
+            item_count=0, profile=profile.to_dict(),
+            note="这部片可学的句子都学过了，换一部片或复习错题吧",
+        )
+
+    focus_by_english = {i.english: i.focus_words for i in plan.items}
+
+    rows: list[dict] = []
+    for item in review_src:
+        rows.append({
+            "start_ms": item.start_ms, "end_ms": item.end_ms,
+            "english": item.english, "chinese": item.chinese,
+            "focus_words": item.focus_words,
+            "reason": f"复习：上次最高 {item.best_score} 分，再练一遍",
+        })
+    lo, hi = profile.target_words
+    for cue in fresh:
+        rows.append({
+            "start_ms": cue["start_ms"], "end_ms": cue["end_ms"],
+            "english": cue["english"], "chinese": cue["chinese"],
+            "focus_words": focus_by_english.get(cue["english"], "[]"),
+            "reason": f"第 {cue['start_ms'] // 60_000} 分钟 · 适配{profile.level_label}（目标 {lo}-{hi} 词）",
+        })
+    rows.sort(key=lambda r: r["start_ms"])
+
+    # 复习项与新句可能撞在一起，按最小间隔去重（复习项优先）
+    gap_min = int(profile.interval_minutes * 60_000 * 0.5)
+    merged: list[dict] = []
+    for row in rows:
+        if merged and row["start_ms"] - merged[-1]["start_ms"] < gap_min:
+            if merged[-1]["reason"].startswith("复习："):
+                continue
+            if row["reason"].startswith("复习："):
+                merged[-1] = row
+            continue
+        merged.append(row)
+    rows = merged
+
+    new_plan = LearningPlan(
+        user_id=plan.user_id, title=plan.title, tmdb_id=plan.tmdb_id,
+        subtitle_path=plan.subtitle_path, age_group=plan.age_group,
+        item_count=len(rows), aliases=plan.aliases,
+        trace_json=json.dumps([{
+            "step": "adaptive",
+            "level": profile.level,
+            "avg_score": profile.avg_score,
+            "pass_rate": profile.pass_rate,
+            "word_range": profile.target_words,
+            "interval_minutes": profile.interval_minutes,
+            "review": len(review_src),
+            "fresh": len(fresh),
+        }], ensure_ascii=False),
+    )
+    db.add(new_plan)
+    db.flush()
+    for seq, row in enumerate(rows, start=1):
+        db.add(PlanItem(
+            plan_id=new_plan.id, seq=seq, start_ms=row["start_ms"], end_ms=row["end_ms"],
+            english=row["english"], chinese=row["chinese"],
+            focus_words=row["focus_words"] if isinstance(row["focus_words"], str)
+            else json.dumps(row["focus_words"], ensure_ascii=False),
+            reason=row["reason"],
+        ))
+    db.commit()
+
+    return NextPlanOut(
+        mode="new", plan_id=new_plan.id, title=new_plan.title,
+        item_count=new_plan.item_count, profile=profile.to_dict(),
+        note=f"按{profile.level_label}水平新建 {new_plan.item_count} 句"
+             + (f"，含 {len(review_src)} 句复习" if review_src else ""),
     )
 
 

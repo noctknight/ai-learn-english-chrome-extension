@@ -73,6 +73,32 @@ class MatchOut(BaseModel):
     item_count: int | None = None
 
 
+class ProfileOut(BaseModel):
+    attempts: int
+    passed: int
+    pass_rate: float
+    avg_score: float
+    recent_avg: float
+    trend: float
+    avg_study_ms: int
+    done_items: int
+    review_items: int
+    level: str
+    level_label: str
+    target_words: list[int]
+    interval_minutes: float
+    comment: str
+
+
+class NextPlanOut(BaseModel):
+    mode: str                     # resume（继续上次）/ new（按能力新建）/ exhausted（全学完）
+    plan_id: int | None = None
+    title: str
+    item_count: int
+    profile: ProfileOut
+    note: str = ""
+
+
 class SessionStartOut(BaseModel):
     session_id: int
     plan_id: int
