@@ -62,6 +62,17 @@
         backdrop-filter: blur(10px); overflow: hidden;
       }
       .shell.closed { display: none; }
+      .bubble { all: unset; position: fixed; right: 18px; top: 50%; transform: translateY(-50%);
+        z-index: 2147483601;
+        box-sizing: border-box; width: 46px; height: 46px; border-radius: 50%;
+        display: none; place-items: center; cursor: pointer;
+        color: #cfe0ff; font: 700 15px/1 -apple-system, "PingFang SC", sans-serif;
+        background: linear-gradient(180deg, rgba(32,46,74,.98), rgba(18,26,42,.98));
+        border: 1px solid rgba(120,170,255,.45); box-shadow: 0 10px 28px rgba(0,0,0,.45); }
+      .bubble.show { display: grid; }
+      .bubble.alert { border-color: #ffd166;
+        box-shadow: 0 0 0 2px rgba(255,209,102,.35), 0 10px 28px rgba(0,0,0,.45); }
+      .bubble:hover { border-color: #9ecbff; color: #fff; }
       .head { display: flex; align-items: flex-start; gap: 10px; }
       .head .meta { flex: 1; min-width: 0; }
       .title { font-size: 15px; font-weight: 700;
@@ -167,6 +178,7 @@
         </div>
       </div>
     </div>
+    <button class="bubble" id="bubble" title="展开跟读教练">英</button>
   `;
   document.documentElement.appendChild(host);
 
@@ -191,11 +203,34 @@
   window.addEventListener("resize", layout);
   setInterval(layout, 2000);
 
-  $("toggle").addEventListener("click", () => {
-    const closed = $("shell").classList.toggle("closed");
+  // 收起后留一个悬浮球，随时能展开回来
+  function setCollapsed(closed, persist = true) {
+    $("shell").classList.toggle("closed", closed);
     $("toggle").textContent = closed ? "展开" : "收起";
+    $("bubble").classList.toggle("show", closed);
+    syncBubble();
     if (closed) stopSpeaking();
+    if (persist) {
+      try {
+        chrome.storage.local.set({ coachCollapsed: closed });
+      } catch (e) {}
+    }
+  }
+
+  function syncBubble() {
+    $("bubble").classList.toggle("alert", !!state.activeItem);
+  }
+
+  $("toggle").addEventListener("click", () => {
+    setCollapsed(!$("shell").classList.contains("closed"));
   });
+  $("bubble").addEventListener("click", () => setCollapsed(false));
+
+  try {
+    chrome.storage.local.get({ coachCollapsed: false }, ({ coachCollapsed }) => {
+      if (coachCollapsed) setCollapsed(true, false);
+    });
+  } catch (e) {}
 
   // ---------- 语音合成（浏览器原生，无网络依赖） ----------
   let voicesReady = false;
@@ -388,6 +423,7 @@
     $("idle").classList.add("hidden");
     renderNext();
     loadBrief(item);
+    syncBubble();
   }
 
   async function loadBrief(item) {
@@ -412,6 +448,7 @@
     $("card").classList.add("hidden");
     $("idle").classList.remove("hidden");
     renderNext();
+    syncBubble();
   }
 
   function highlight(text, words) {

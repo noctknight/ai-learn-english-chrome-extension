@@ -139,6 +139,19 @@ def main() -> int:
         next_items = shadow(page, "r.shadowRoot.querySelectorAll('#next li').length") or 0
         check("显示下一步计划", next_items > 0, f"{next_items} 条")
 
+        js = "e => document.getElementById('ai-english-coach-root').shadowRoot"
+        page.evaluate(js + ".getElementById('toggle').click()")
+        page.wait_for_timeout(400)
+        shell_cls = shadow(page, "r.shadowRoot.getElementById('shell').className") or ""
+        bubble_cls = shadow(page, "r.shadowRoot.getElementById('bubble').className") or ""
+        check("收起后出现悬浮球", "closed" in shell_cls and "show" in bubble_cls,
+              f"shell={shell_cls} bubble={bubble_cls}")
+        page.screenshot(path=str(ROOT / "data" / "e2e_collapsed.png"))
+        page.evaluate(js + ".getElementById('bubble').click()")
+        page.wait_for_timeout(400)
+        shell_cls = shadow(page, "r.shadowRoot.getElementById('shell').className") or ""
+        check("点悬浮球能展开", "closed" not in shell_cls, shell_cls)
+
         page.evaluate("const v=document.getElementById('v');"
                       f"v.currentTime={seek_to}; v.play();")
         card = ""
