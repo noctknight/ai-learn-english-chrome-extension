@@ -436,6 +436,9 @@
     const startedAt = performance.now();
     let spoke = false;
     let silenceSince = 0;
+    let frames = 0;
+    let voicedFrames = 0;
+    let peak = 0;
 
     await new Promise((resolve) => {
       const timer = setInterval(() => {
@@ -447,6 +450,9 @@
           sum += d * d;
         }
         const rms = Math.sqrt(sum / buf.length);
+        frames += 1;
+        if (rms > peak) peak = rms;
+        if (rms > 0.02) voicedFrames += 1;
         const now = Date.now();
         if (rms > 0.02) { spoke = true; silenceSince = 0; }
         else if (spoke) {
@@ -467,10 +473,29 @@
     const merged = new Float32Array(length);
     let offset = 0;
     chunks.forEach((c) => { merged.set(c, offset); offset += c.length; });
+    const studyMs = Math.round(performance.now() - startedAt);
+    const voicedRatio = frames ? voicedFrames / frames : 0;
+
+    // 本地先判一次「这段录音值不值得送模型」：太短、没声音、全是杂音，直接重录
+    let reason = "";
+    let hint = "";
+    if (studyMs < 500) {
+      reason = "too_short";
+      hint = "才刚开始就停了，读完这一句再来";
+    } else if (peak < 0.03) {
+      reason = "silent";
+      hint = "没听到声音，大声一点再来";
+    } else if (voicedRatio < 0.12) {
+      reason = "noisy";
+      hint = "只听到零星杂音，靠近一点读";
+    }
+
     return {
       blob: new Blob([encodeWAV(merged, ctx.sampleRate)], { type: "audio/wav" }),
-      studyMs: Math.round(performance.now() - startedAt),
+      studyMs,
       spoke,
+      voicedRatio,
+      quality: { reason, hint },
     };
   }
 
@@ -645,7 +670,8 @@
       if (!alive()) return false;
 
       let ok = false;
-      for (let t = 0; t < 2 && !ok; t++) {
+      let miss = 0;
+      for (let t = 0; t < 2 && !ok && miss < 3; t++) {
         setStatus(`跟我读：${w.word}${t ? "（再来一次）" : ""}`);
         await sleep(400);
         if (!alive()) return false;
@@ -658,8 +684,13 @@
           return false;
         }
         if (!alive()) return false;
-        if (!rec.spoke || rec.blob.size < 3000) {
-          setStatus("没听到声音，再大声一点");
+
+        if (rec.quality.reason) {
+          miss += 1;
+          t -= 1;                       // 无效录音不占用跟读次数
+          setStatus(rec.quality.hint);
+          await sayZh(rec.quality.hint);
+          if (!alive()) return false;
           continue;
         }
 
@@ -670,6 +701,7 @@
           planItemId: item.id,
           word: w.word,
           studyMs: rec.studyMs,
+          voicedRatio: rec.voicedRatio,
           audioBase64: toBase64(new Uint8Array(await rec.blob.arrayBuffer())),
         });
         if (!alive()) return false;
@@ -678,6 +710,15 @@
           return false;
         }
         const d = resp.data;
+        if (d.invalid) {
+          miss += 1;
+          t -= 1;
+          const hint = d.overall_feedback || "没听清，再读一遍";
+          setStatus(hint);
+          await sayZh(hint);
+          if (!alive()) return false;
+          continue;
+        }
         ok = d.passed;
         if (ok) {
           setStatus(`单词 ${w.word}：${d.score} 分 ✓`);
@@ -727,11 +768,11 @@
     await sayEn(item.english);
     if (!alive()) return;
 
-    let attempt = 0;
+    let attempt = 0;       // 有效跟读次数（无效录音不算）
+    let miss = 0;          // 杂音 / 没念完被打断
     let last = null;
-    while (attempt < 3) {
-      attempt += 1;
-      setStatus(attempt === 1 ? "整句跟读，读完停一下" : `整句再来（第 ${attempt} 遍）`);
+    while (attempt < 3 && miss < 3) {
+      setStatus(attempt === 0 ? "整句跟读，读完停一下" : `整句再来（第 ${attempt + 1} 遍）`);
       await sleep(500);
       if (!alive()) return;
 
@@ -744,8 +785,13 @@
         return;
       }
       if (!alive()) return;
-      if (!rec.spoke || rec.blob.size < 3000) {
-        setStatus("没听到声音，再大声一点");
+
+      // 本地判定：录音太短 / 没声音 / 全是杂音 —— 不送模型、不记学习结果
+      if (rec.quality.reason) {
+        miss += 1;
+        setStatus(rec.quality.hint);
+        await sayZh(rec.quality.hint);
+        if (!alive()) return;
         continue;
       }
 
@@ -755,6 +801,7 @@
         sessionId: state.sessionId,
         planItemId: item.id,
         studyMs: rec.studyMs,
+        voicedRatio: rec.voicedRatio,
         audioBase64: toBase64(new Uint8Array(await rec.blob.arrayBuffer())),
       });
       if (!alive()) return;
@@ -765,26 +812,34 @@
       }
 
       const d = resp.data;
-      last = d;
-      if (!d.complete) {
-        setStatus("这句没念完整，再听一遍");
-        await speak(item.english, "en");
+      // 后端判定：听到的内容和这句对不上、或没念完 —— 同样不计分、不记录
+      if (d.invalid) {
+        miss += 1;
+        const hint = d.overall_feedback || "没听清，再来一次";
+        setStatus(hint);
+        await sayZh(hint);
         if (!alive()) return;
+        if (d.invalid_reason === "not_finished") {
+          await sayEn(item.english);
+          if (!alive()) return;
+        }
         continue;
       }
 
+      attempt += 1;
+      last = d;
       showResult(d, item);
       return;
     }
 
-    // 几次都没念完整：仍然回显最后一次的纠错要点，避免用户没有反馈
+    // 有有效录音但都没通过：回显最后一次的纠错要点
     if (last) {
       showResult(last, item);
-      setStatus("这句没念完整，按纠错要点再读一遍", true);
       $("record").disabled = false;
       return;
     }
-    setStatus("没听到声音，点“重读一遍”再来", true);
+    // 全是杂音/没念完：不记录任何学习结果，只提示重录
+    setStatus("没听清，点“重读一遍”再来", true);
     $("record").disabled = false;
   }
 

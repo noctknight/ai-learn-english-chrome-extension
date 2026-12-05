@@ -208,15 +208,20 @@ def main() -> int:
         check("显示语法点", bool(grammar.strip()), grammar.replace("\n", " ")[:60])
 
         if args.full:
-            tag = ""
-            for _ in range(150):
+            # 假麦克风是静音，正常会走「无效跟读」分支：要么出评分，要么提示重录，两者都算通过
+            tag, status_txt = "", ""
+            for _ in range(60):
                 page.wait_for_timeout(2000)
                 tag = shadow(page, "r.shadowRoot.getElementById('scoreTag').textContent") or ""
-                if tag.strip():
+                status_txt = shadow(page, "r.shadowRoot.getElementById('status').textContent") or ""
+                if tag.strip() or any(k in status_txt for k in ("没听清", "杂音", "才刚开始", "没听到声音", "没念完")):
                     break
             score = shadow(page, "r.shadowRoot.getElementById('scoreNum').textContent") or ""
             feedback = shadow(page, "r.shadowRoot.getElementById('feedback').textContent") or ""
-            check("评分结果回显", bool(tag.strip()), f"{score} 分 · {tag} · {feedback[:50]}")
+            if tag.strip():
+                check("评分结果回显", True, f"{score} 分 · {tag} · {feedback[:50]}")
+            else:
+                check("无效跟读被拦截（静音假麦克风）", bool(status_txt.strip()), status_txt)
 
         page.screenshot(path=str(ROOT / "data" / "e2e_extension.png"))
         ctx.close()

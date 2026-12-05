@@ -173,6 +173,27 @@ def _merge(base: dict, decision: dict) -> dict:
     return out
 
 
+def listen(target_text: str, audio_bytes: bytes, audio_format: str) -> dict:
+    """只跑音频模型：听清念了什么、给分项。有效性由调用方先判，无效就不叫 MA。"""
+    return evaluate_speech(target_text, audio_bytes, audio_format)
+
+
+def listen_word(word: str, audio_bytes: bytes, audio_format: str) -> dict:
+    return evaluate_word_speech(word, audio_bytes, audio_format)
+
+
+def decide(db: Session, session_id: int, target_text: str, base: dict) -> dict:
+    """把音频模型的结果交给 MA 教练，拿到下一步教学决策。"""
+    if not ma.enabled():
+        return base
+    session = db.get(StudySession, session_id)
+    if not session:
+        return base
+    history = _history(db, session_id, settings.agent_history_turns)
+    decision = _decision(db, session, _payload_text(target_text, base, history))
+    return _merge(base, decision or {})
+
+
 def evaluate(
     db: Session,
     session_id: int,
@@ -180,18 +201,8 @@ def evaluate(
     audio_bytes: bytes,
     audio_format: str,
 ) -> dict:
-    """整句跟读：先音频打分，再让 MA 教练决定下一步。"""
-    base = evaluate_speech(target_text, audio_bytes, audio_format)
-    if not ma.enabled():
-        return base
-
-    session = db.get(StudySession, session_id)
-    if not session:
-        return base
-
-    history = _history(db, session_id, settings.agent_history_turns)
-    decision = _decision(db, session, _payload_text(target_text, base, history))
-    return _merge(base, decision or {})
+    """整句跟读：先音频打分，再让 MA 教练决定下一步（不判有效性，兼容旧调用）。"""
+    return decide(db, session_id, target_text, listen(target_text, audio_bytes, audio_format))
 
 
 def evaluate_word(
@@ -202,4 +213,4 @@ def evaluate_word(
     audio_format: str,
 ) -> dict:
     """单词跟读：只判这个词，走快的音频模型（单词不需要多轮推理）。"""
-    return evaluate_word_speech(word, audio_bytes, audio_format)
+    return listen_word(word, audio_bytes, audio_format)

@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from .. import llm
 from ..agent import coach
 from ..database import get_db
+from ..learning import validity
 from ..learning.levels import get_brief
 from ..models import LearningMemory, LearningPlan, PlanItem, StudySession
 from ..schemas_plan import (
@@ -54,6 +55,7 @@ async def submit_attempt(
     session_id: int,
     plan_item_id: int = Form(...),
     study_ms: int = Form(0),
+    voiced_ratio: float | None = Form(None, description="有声帧占比，前端 VAD 统计，用于判无效跟读"),
     audio: UploadFile = File(..., description="用户跟读录音"),
     db: Session = Depends(get_db),
 ):
@@ -71,34 +73,25 @@ async def submit_attempt(
     audio_format = (audio.filename or "").rsplit(".", 1)[-1].lower() or "wav"
 
     try:
-        verdict = coach.evaluate(db, session.id, item.english, audio_bytes, audio_format)
+        base = coach.listen(item.english, audio_bytes, audio_format)
     except llm.JudgeError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
-    # 没读完：不打分、不动进度，让前端重播重录
-    if not verdict["complete"]:
-        enqueue_study_event(
-            session_id=session.id,
-            plan_item_id=item.id,
-            action="incomplete",
-            score=0,
-            passed=False,
-            study_ms=max(0, study_ms),
-            recognized_english=verdict["recognized_english"],
-            feedback=verdict["overall_feedback"],
-        )
+    # 无效跟读（杂音/背景声/还没念完就被打断）：不评分、不记录、不推进度，让前端重录
+    invalid = validity.judge(item.english, base, max(0, study_ms), voiced_ratio)
+    if invalid:
         return AttemptResult(
-            plan_item_id=item.id, complete=False, score=0, grade="retry",
+            plan_item_id=item.id, complete=base["complete"], score=0, grade="retry",
             passed=False, best_score=item.best_score, done=item.done,
-            recognized_english=verdict["recognized_english"],
-            recognized_chinese=verdict["recognized_chinese"],
-            accuracy=verdict["accuracy"], fluency=verdict["fluency"],
-            pronunciation=verdict["pronunciation"], prosody=verdict["prosody"],
-            corrections=verdict["corrections"],
-            overall_feedback=verdict["overall_feedback"] or "这句还没念完整，再听一遍跟着读。",
-            next_action=verdict.get("next_action", ""),
-            focus_word=verdict.get("focus_word", ""),
+            recognized_english=base["recognized_english"],
+            recognized_chinese=base["recognized_chinese"],
+            accuracy=base["accuracy"], fluency=base["fluency"],
+            pronunciation=base["pronunciation"], prosody=base["prosody"],
+            corrections=[], overall_feedback=invalid["hint"],
+            invalid=True, invalid_reason=invalid["reason"],
         )
+
+    verdict = coach.decide(db, session.id, item.english, base)
 
     score = verdict["score"]
     grade = verdict["grade"]
@@ -160,6 +153,7 @@ async def submit_word(
     plan_item_id: int = Form(...),
     word: str = Form(...),
     study_ms: int = Form(0),
+    voiced_ratio: float | None = Form(None),
     audio: UploadFile = File(..., description="用户跟读单词的录音"),
     db: Session = Depends(get_db),
 ):
@@ -180,10 +174,22 @@ async def submit_word(
     audio_format = (audio.filename or "").rsplit(".", 1)[-1].lower() or "wav"
 
     try:
-        verdict = coach.evaluate_word(db, session.id, word, audio_bytes, audio_format)
+        base = coach.listen_word(word, audio_bytes, audio_format)
     except llm.JudgeError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
+    invalid = validity.judge_word(word, base, max(0, study_ms), voiced_ratio)
+    if invalid:
+        return WordAttemptResult(
+            word=word, complete=base["complete"], score=0, grade="retry", passed=False,
+            recognized_english=base["recognized_english"],
+            accuracy=base["accuracy"], fluency=base["fluency"],
+            pronunciation=base["pronunciation"], prosody=base["prosody"],
+            corrections=[], overall_feedback=invalid["hint"],
+            invalid=True, invalid_reason=invalid["reason"],
+        )
+
+    verdict = base
     return WordAttemptResult(
         word=word,
         complete=verdict["complete"],

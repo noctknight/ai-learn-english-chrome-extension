@@ -48,7 +48,13 @@ def _level_label(level: str) -> str:
 
 def build_profile(db: Session) -> LearnerProfile:
     """读取历史事件，估算水平并给出下一轮计划的选句参数。"""
-    events = db.query(StudyEvent).order_by(StudyEvent.id.desc()).limit(300).all()
+    events = (
+        db.query(StudyEvent)
+        .filter(StudyEvent.action.notin_(["invalid", "incomplete"]))
+        .order_by(StudyEvent.id.desc())
+        .limit(300)
+        .all()
+    )
     attempts = len(events)
     passed = sum(1 for e in events if e.passed)
     scores = [e.score for e in events if e.score is not None]

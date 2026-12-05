@@ -127,6 +127,8 @@ class AttemptResult(BaseModel):
     overall_feedback: str = ""
     next_action: str = ""        # drill_word / repeat_sentence / advance（MA 教练给的下一步）
     focus_word: str = ""         # 该回头补的单词
+    invalid: bool = False        # 无效跟读（杂音/没念完/被打断）：不计分、不记录
+    invalid_reason: str = ""     # too_short / noisy / silent / not_finished
 
 
 class WordAttemptResult(BaseModel):
@@ -142,6 +144,8 @@ class WordAttemptResult(BaseModel):
     prosody: int = 0
     corrections: list[dict] = []
     overall_feedback: str = ""
+    invalid: bool = False
+    invalid_reason: str = ""
 
 
 class SessionEndOut(BaseModel):

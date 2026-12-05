@@ -51,6 +51,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         const form = new FormData();
         form.append("plan_item_id", String(msg.planItemId));
         form.append("study_ms", String(msg.studyMs || 0));
+        if (msg.voicedRatio != null) form.append("voiced_ratio", String(msg.voicedRatio));
         form.append("audio", new Blob([bytes], { type: "audio/wav" }), "reading.wav");
         return sendResponse({ ok: true, data: await apiFetch(`/sessions/${msg.sessionId}/attempt`, { method: "POST", body: form }) });
       }
@@ -62,6 +63,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         form.append("plan_item_id", String(msg.planItemId));
         form.append("word", msg.word);
         form.append("study_ms", String(msg.studyMs || 0));
+        if (msg.voicedRatio != null) form.append("voiced_ratio", String(msg.voicedRatio));
         form.append("audio", new Blob([bytes], { type: "audio/wav" }), "word.wav");
         return sendResponse({ ok: true, data: await apiFetch(`/sessions/${msg.sessionId}/word`, { method: "POST", body: form }) });
       }
