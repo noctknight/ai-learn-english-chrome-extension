@@ -333,7 +333,7 @@
         kind,
       });
     }
-    const LABEL = { idle: "等待", speaking: "讲解中", listening: "在听你说" };
+    const LABEL = { idle: "等待", speaking: "讲解中", listening: "在听你说", thinking: "运算中" };
     let mode = "idle";
     let level = 0;
     let smooth = 0;
@@ -365,13 +365,40 @@
 
       const listening = mode === "listening";
       const speaking = mode === "speaking";
+      const thinking = mode === "thinking";
       const tint = listening ? "150,255,240" : speaking ? "160,205,255" : "110,185,255";
+
+      if (thinking) {
+        // 底圈导轨：一整圈很淡的环，让“转圈”有参照
+        g.strokeStyle = "rgba(120,175,255,.22)";
+        g.lineWidth = 0.9;
+        g.beginPath();
+        g.arc(C, C, 17, 0, Math.PI * 2);
+        g.stroke();
+      }
 
       g.globalCompositeOperation = "lighter";
       for (const p of parts) {
         let x;
         let y;
         let alpha = p.kind === "inner" ? 0.34 : 0.8;
+        if (thinking) {
+          // 顺时针流动的光带：粒子沿环均布，亮度按“落后光头的角度”指数衰减，像一圈在跑的进度
+          const TAU = Math.PI * 2;
+          const head = t * 1.7 + smooth * 0.6;              // 约 3.7 秒转一圈
+          const ring = ((p.a % TAU) + TAU) % TAU;
+          let d = ((head % TAU) - ring + TAU) % TAU;         // 该粒子落在光头后面多少弧度
+          const trail = Math.exp(-d / 1.0);
+          const rr = 16.4 + (p.kind === "inner" ? 0 : 0.9) + trail * 1.6;
+          x = C + Math.cos(ring) * rr;
+          y = C + Math.sin(ring) * rr;
+          alpha = 0.10 + trail * 0.92;
+          g.fillStyle = `rgba(${tint},${Math.max(0.08, Math.min(1, alpha))})`;
+          g.beginPath();
+          g.arc(x, y, 0.55 + trail * 1.35, 0, Math.PI * 2);
+          g.fill();
+          continue;
+        }
         if (listening) {
           // 双纽线 x=cos u/(1+sin²u)，y=sin u·cos u/(1+sin²u)，跑起来就是一个横着的 8
           const u = p.a + t * (1.1 + p.w * 0.3);
@@ -397,7 +424,15 @@
         g.fill();
       }
       g.globalCompositeOperation = "source-over";
-      if (mode === "idle") {
+      if (mode === "thinking") {
+        // 光头上再加一颗亮的前导点，转圈的方向一眼看出来
+        const TAU = Math.PI * 2;
+        const a0 = (t * 1.7 + smooth * 0.6) % TAU;
+        g.fillStyle = "rgba(225,245,255,.95)";
+        g.beginPath();
+        g.arc(C + Math.cos(a0) * 17.4, C + Math.sin(a0) * 17.4, 1.9, 0, Math.PI * 2);
+        g.fill();
+      } else if (mode === "idle") {
         // 一圈慢慢扫过去的弧线：粒子是对称的，靠它才看得出“在自转”
         const ang = t * 0.5;
         g.strokeStyle = "rgba(140,210,255,.55)";
@@ -444,6 +479,14 @@
       mode() { return mode; },
     };
   })();
+
+  // 大模型在算（读释义、匹配片名、评分）时，光球切成“运算中”：粒子顺时针流动
+  function think(on) {
+    if (on) { orb.setMode("thinking"); return; }
+    if (orb.mode() === "thinking") orb.setMode("idle");
+  }
+  // 排查/截图用：页面上派发 coach-set-orb 事件就能强切光球状态
+  host.addEventListener("coach-set-orb", (e) => { try { orb.setMode(String(e.detail || "")); } catch (err) { /* ignore */ } });
 
   // ---------- 位置：给面板腾出位置，画面整体缩到左侧，谁也不压谁 ----------
   // 真实播放页里 <video> 外面还套着播放器容器，只缩 video 会留黑边、控件层也不跟着缩，
@@ -860,7 +903,9 @@
   }
 
   async function loadBrief(item) {
+    think(true);
     const brief = await send({ type: "BRIEF", itemId: item.id });
+    think(false);
     if (!brief || !brief.ok || state.activeItem !== item) return;
     const d = brief.data;
     state.briefs[item.id] = d;
@@ -1021,12 +1066,14 @@
           voicedRatio: rec.voicedRatio,
           audioBase64: toBase64(new Uint8Array(await rec.blob.arrayBuffer())),
         };
+        think(true);
         let resp = await send(payload);
         if (!alive()) return false;
         if (resp && !resp.ok && isSessionGone(resp.error) && await restartSession()) {
           resp = await send({ ...payload, sessionId: state.sessionId });   // 会话重建后补一次
           if (!alive()) return false;
         }
+        think(false);
         if (resp && resp.ok && resp.data && resp.data.session_id) state.sessionId = resp.data.session_id;
         if (!resp || !resp.ok) {
           // 单词判分失败不该卡住整节课：提示一下，跳过这个词继续
@@ -1142,12 +1189,14 @@
         voicedRatio: rec.voicedRatio,
         audioBase64: toBase64(new Uint8Array(await rec.blob.arrayBuffer())),
       };
+      think(true);
       let resp = await send(payload);
       if (!alive()) return;
       if (resp && !resp.ok && isSessionGone(resp.error) && await restartSession()) {
         resp = await send({ ...payload, sessionId: state.sessionId });     // 会话重建后补一次
         if (!alive()) return;
       }
+      think(false);
       if (resp && resp.ok && resp.data && resp.data.session_id) state.sessionId = resp.data.session_id;
       if (!resp || !resp.ok) {
         failStop("评分失败：" + (resp?.error || "未知错误") + "，点重读再试");
@@ -1573,6 +1622,7 @@
     let lastErr = "";
     let exhausted = "";
 
+    think(true);
     // 候选片名逐个试：og/标题常常是「爱奇艺」，清洗后还有几个候选，别被第一个卡死
     for (const cand of candidates) {
       const next = await send({ type: "NEXT_PLAN", title: cand });
@@ -1604,6 +1654,7 @@
     }
 
     if (exhausted) {
+      think(false);
       clearTimeout(slowHint);
       $("title").textContent = exhausted;
       $("sub").textContent = "这部片的学习计划已经全部学完";
@@ -1625,6 +1676,7 @@
     }
 
     if (!planId) {
+      think(false);
       clearTimeout(slowHint);
       const offline = /Failed to fetch|NetworkError|ECONNREFUSED|ERR_|fetch failed/i.test(lastErr);
       $("title").textContent = title || "跟读教练";
@@ -1647,12 +1699,14 @@
 
     const s = await send({ type: "START_SESSION", planId });
     if (!s || !s.ok) {
+      think(false);
       $("sub").textContent = "会话创建失败：" + (s?.error || "");
       return;
     }
     state.sessionId = s.data.session_id;
     state.items = s.data.items;
     if (!state.plan) state.plan = { title: s.data.title };
+    think(false);
     $("idle").classList.add("hidden");          // 正常播放时只留光球，不再显示倒计时
     renderHeader();
     renderNext();
