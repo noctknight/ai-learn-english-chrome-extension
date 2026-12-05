@@ -604,7 +604,9 @@
     const t = v.currentTime * 1000;
     for (const item of state.items) {
       if (item.done || state.triggered.has(item.id)) continue;
-      if (t >= item.start_ms - 250 && t <= item.end_ms) {
+      // 音画同步：等这句原声台词播完再暂停，避免在句首就打断
+      const end = item.end_ms && item.end_ms > item.start_ms ? item.end_ms : item.start_ms + 1200;
+      if (t >= end && t <= end + 1500) {
         state.triggered.add(item.id);
         state.activeItem = item;
         v.pause();

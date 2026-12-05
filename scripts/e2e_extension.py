@@ -65,7 +65,8 @@ def main() -> int:
         return 1
 
     first = items[0]
-    seek_to = (first["start_ms"] + 100) / 1000.0
+    # 音画同步：seek 到句尾前一点再播放，验证台词放完才暂停
+    seek_to = max((first["end_ms"] - 900) / 1000.0, 0.0)
     duration = int(max(seek_to + 30, first["end_ms"] / 1000.0 + 10))
 
     tmp = Path(tempfile.mkdtemp(prefix="aicoach-e2e-"))
@@ -138,14 +139,20 @@ def main() -> int:
         next_items = shadow(page, "r.shadowRoot.querySelectorAll('#next li').length") or 0
         check("显示下一步计划", next_items > 0, f"{next_items} 条")
 
-        page.evaluate("const v=document.getElementById('v'); v.pause();"
-                      f"v.currentTime={seek_to};")
-        page.wait_for_timeout(1500)
-        card = shadow(page, "r.shadowRoot.getElementById('card').className") or ""
+        page.evaluate("const v=document.getElementById('v');"
+                      f"v.currentTime={seek_to}; v.play();")
+        card = ""
+        for _ in range(40):
+            page.wait_for_timeout(250)
+            card = shadow(page, "r.shadowRoot.getElementById('card').className") or ""
+            if "hidden" not in card:
+                break
         en = shadow(page, "r.shadowRoot.getElementById('en').innerText") or ""
         paused = page.evaluate("document.getElementById('v').paused")
+        stopped_at = (page.evaluate("document.getElementById('v').currentTime") or 0) * 1000
+        check("台词播完才暂停", paused and stopped_at >= first["end_ms"] - 300,
+              f"停在 {stopped_at/1000:.1f}s / 句尾 {first['end_ms']/1000:.1f}s")
         status = shadow(page, "r.shadowRoot.getElementById('status').textContent") or ""
-        check("到点暂停并弹出卡片", "hidden" not in card and paused, f"paused={paused}")
         check("展示目标英文", en.strip() == first["english"].strip(), en[:60])
         check("自动进入语音流程", ("听" in status or "跟读" in status), status)
 
