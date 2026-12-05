@@ -28,7 +28,7 @@
   const send = (msg) => new Promise((resolve) => chrome.runtime.sendMessage(msg, resolve));
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-  const SITE_ONLY = /^(爱奇艺|iQIYI|奇艺|腾讯视频|优酷|芒果TV|首页|搜索|搜索结果|电视剧|电影|综艺|动漫|少儿|会员|登录|注册|播放|全屏)$/i;
+  const SITE_ONLY = /^(爱奇艺|iQIYI|奇艺|腾讯视频|优酷|芒果TV|首页|搜索|搜索结果|电视剧|电影|综艺|动漫|少儿|会员|登录|注册|播放|全屏|正版视频|正版高清|高清正版|立即播放|免费观看|在线播放)$/i;
 
   // 片名清洗：去书名号、去站点后缀、去营销词，但别把 "Spider-Man" 这种连字符切断
   function titleCase(raw) {
@@ -37,7 +37,7 @@
     t = t.replace(/\s+[-–—|｜]\s+.*$/, "");
     t = t.replace(/[（(](电影|电视剧|综艺|动漫|少儿|纪录)[)）]/g, "");
     t = t.replace(/《|》|「|」|【|】|“|”|"/g, "");
-    t = t.replace(/在线观看|海量|视频|影视|高清|超清|完整版|免费|正片|国语版|中文版|全集|片花|预告|抢先版|蓝光|1080P|4K|VIP/gi, "");
+    t = t.replace(/在线观看|海量|正版视频|正版|视频|影视|高清|超清|完整版|免费观看|免费|正片|国语版|中文版|全集|片花|预告|抢先版|蓝光|1080P|4K|VIP/gi, "");
     t = t.replace(/第\s*\d+\s*[集期]/g, "");
     t = t.replace(/^[\s:：·\-–—|]+|[\s:：·\-–—|]+$/g, "");
     return t.trim();
@@ -910,21 +910,21 @@
     if (!alive() || !wordsDone) return;
 
     setStatus("我们现在学习下整句…");
-    await sayZh("我们现在学习下整句，暂停一下。");
+    await sayZh("我们现在学习下整句。");
     if (!alive()) return;
     await sayEn(item.english);
     if (!alive()) return;
-    // 整句释义以片方字幕为准；只有当字面直译会听错时，才补“原义是…电影里用来表达…”
+    // 念完英文直接念中文，不再加“这句话的意思是”这层过渡
     const brief = state.briefs[item.id] || {};
     const trimTail = (x) => x.replace(/[。！？!?\s]+$/, "");
     const literal = trimTail(String(brief.literal || "").trim());
     const note = trimTail(String(brief.movie_note || "").trim()
       .replace(/^(其实|就是)?(是指|指的是|意思是|指)/, ""));
     if (literal && note) {
-      await sayZh(`这句话，原义是${tidyZh(literal)}，电影里用来表达${tidyZh(note)}。`);
+      await sayZh(`原义是${tidyZh(literal)}，电影里用来表达${tidyZh(note)}。`);
       if (!alive()) return;
     } else if (item.chinese) {
-      await sayZh(`这句话的意思是，${tidyZh(item.chinese)}。`);
+      await sayZh(tidyZh(item.chinese));
       if (!alive()) return;
     }
 
@@ -934,12 +934,12 @@
     await sayEn(item.english);
     if (!alive()) return;
 
-    let attempt = 0;       // 有效跟读次数（无效录音不算）
-    let miss = 0;          // 杂音 / 没念完被打断
+    let valid = 0;         // 有效跟读次数（杂音/没念完不算），最多两次
+    let miss = 0;
     let last = null;
-    while (attempt < 3 && miss < 3) {
-      setStatus(attempt === 0 ? "整句跟读，读完停一下" : `整句再来（第 ${attempt + 1} 遍）`);
-      await sleep(500);
+    while (valid < 2 && miss < 3) {
+      setStatus(valid === 0 ? "整句跟读，读完停一下" : "再读一遍，读完停一下");
+      await sleep(valid === 0 ? 500 : 300);
       if (!alive()) return;
 
       let rec;
@@ -951,7 +951,7 @@
       }
       if (!alive()) return;
 
-      // 本地判定：录音太短 / 没声音 / 全是杂音 —— 不送模型、不记学习结果
+      // 本地判定：录音太短 / 没声音 / 全是杂音 —— 不送模型、不记学习结果，也不算一次跟读
       if (rec.quality.reason) {
         miss += 1;
         setStatus(rec.quality.hint);
@@ -996,23 +996,50 @@
         continue;
       }
 
-      attempt += 1;
+      valid += 1;
       last = d;
-      showResult(d, item);
+      renderResult(d, item);
+      if (d.passed) break;                 // 过了就收工，不折腾第二遍
+      if (valid < 2) {
+        // 第一遍没过：把反馈和示范念完，循环里直接接第二遍录音，不用用户点按钮
+        setStatus("看看哪里可以更好…");
+        await sayCorrections(d, item);
+        if (!alive()) return;
+      }
+    }
+
+    if (!last) {
+      failStop("没听清，点“重读一遍”再来");
       return;
     }
 
-    // 有有效录音但都没通过：回显最后一次的纠错要点
-    if (last) {
-      showResult(last, item);
-      $("record").disabled = false;
-      return;
+    if (last.passed) {
+      item.done = true;
+      renderHeader();
+      setStatus("通过，继续看电影", true);
+      const fb = feedbackText(last);
+      if (fb) {
+        await sayZh(fb);
+        if (!alive()) return;
+      }
+      for (const w of demoWords(last, item)) {
+        if (!alive()) return;
+        await sayEn(w);
+        await sleep(120);
+      }
+    } else {
+      // 两遍都没过，不再拖节奏，先放回电影
+      setStatus("练了两遍，先继续看电影", true);
     }
-    // 全是杂音/没念完：不记录任何学习结果，只提示重录
-    failStop("没听清，点“重读一遍”再来");
+    if (!alive()) return;
+    await sayZh("继续欣赏电影吧。");
+    if (!alive()) return;
+    hideCard();
+    resumeVideo();
   }
 
-  function showResult(d, item) {
+  // 只把评分渲染到面板上；说话由 runCycle 顺序 await，才能自动接下一遍录音
+  function renderResult(d, item) {
     const passed = d.passed;
     $("result").className = "result show";
     $("scoreNum").textContent = d.score;
@@ -1054,56 +1081,20 @@
       });
       renderHistory();
     }
+  }
 
-    if (passed) {
-      const fb = feedbackText(d);
-      const words = demoWords(d, item);
-      const line = fb
-        ? (/继续看/.test(fb) ? fb : fb.replace(/[。！!\s]+$/, "") + "。我们继续看哦。")
-        : "非常棒。我们继续看哦。";
-      setStatus("通过，继续看电影", true);
-      item.done = true;
-      renderHeader();
-      const token = state.cycleToken;
-      sayZh(line).then(async () => {
-        if (token !== state.cycleToken) return;   // 期间按了跳过或换了句子
-        // 有“再读清楚一点”的词就先示范，示范完再收起继续看电影
-        for (const w of words) {
-          if (token !== state.cycleToken) return;
-          await sayEn(w);
-          if (token !== state.cycleToken) return;
-          await sleep(120);
-        }
-        if (token !== state.cycleToken) return;
-        hideCard();
-        resumeVideo();
-      });
-    } else {
-      // 完整反馈一定要念出来，再给“怎么改”的发音范例
-      const fb = feedbackText(d) || "让我们再试一次。";
-      const words = demoWords(d, item);
-      setStatus(fb.slice(0, 46), true);
-      state.running = false;
-      $("record").disabled = false;
-      $("record").textContent = "再读一遍";
-
-      const token = state.cycleToken;
-      (async () => {
-        await sayZh(fb);
-        for (const w of words) {
-          if (token !== state.cycleToken) return;
-          await sayEn(w);
-          if (token !== state.cycleToken) return;
-          await sleep(120);
-        }
-        if (token !== state.cycleToken) return;
-        await sayZh("听我读一遍完整句子。");
-        if (token !== state.cycleToken) return;
-        await sayEn(item.english);
-        if (token !== state.cycleToken) return;
-        await sayZh("你来试一次。");
-      })();
+  // 没过时念：原句反馈 → 该补的词各念一遍 → 听我读一遍完整句子 → 整句 → 你来试一次
+  async function sayCorrections(d, item) {
+    const fb = feedbackText(d) || "让我们再试一次。";
+    const words = demoWords(d, item);
+    await sayZh(fb);
+    for (const w of words) {
+      await sayEn(w);
+      await sleep(120);
     }
+    await sayZh("听我读一遍完整句子。");
+    await sayEn(item.english);
+    await sayZh("你来试一次。");
   }
 
   function formatNow() {
@@ -1365,9 +1356,30 @@
   setInterval(tick, 250);
 
   // ---------- 初始化 ----------
+  // 爱奇艺这类 SPA 刚打开时标题是「爱奇艺」「正版视频」，等画面真的出来再读片名
+  async function waitForTitle(override) {
+    if (override) return;
+    const t0 = Date.now();
+    while (Date.now() - t0 < 12000) {
+      const v = findVideo();
+      const ready = Boolean(v && v.readyState >= 2 && (v.videoWidth > 0 || v.currentTime > 0));
+      if (ready) return;                                 // 画面已经出来了，标题基本就是片名
+      const cands = titleCandidates();
+      // 页面加载完、标题也已经不是站点名：不用再等
+      if (cands.length && document.readyState === "complete" && Date.now() - t0 > 1200) return;
+      if (Date.now() - t0 > 8000) return;
+      await new Promise((r) => setTimeout(r, 400));
+    }
+  }
+
   async function init(overrideTitle) {
     layout();
     const override = (overrideTitle && String(overrideTitle).trim()) || "";
+    if (!override) {
+      $("sub").textContent = "正在读取片名…";
+      $("idle").textContent = "等画面出来再开始";
+      await waitForTitle(override);
+    }
     const candidates = override ? [override] : titleCandidates();
     let title = candidates[0] || "";
     host.dataset.titles = JSON.stringify(candidates);   // 排查用：看实际识别到哪些候选
