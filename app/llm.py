@@ -102,9 +102,11 @@ _SPEECH_SYSTEM = """你是英语口语考官，评估一条跟读录音。用户
  "fluency": 0-100,
  "pronunciation": 0-100,
  "prosody": 0-100,
- "corrections": [{"type": "missing_word|wrong_word|pronunciation|grammar|meaning", "detail": "具体问题", "tip": "怎么改"}],
- "overall_feedback": "先鼓励再指出问题，儿童能听懂的一句中文"
+ "corrections": [{"type": "missing_word|wrong_word|pronunciation|grammar|meaning", "detail": "具体问题，≤30字", "tip": "怎么改，≤20字"}],
+ "overall_feedback": "先鼓励再指出问题，儿童能听懂的一句中文，≤40字"
 }
+
+输出要短：corrections 最多 2 条，heard_english/heard_chinese 只写关键内容，不要复述全文。
 
 complete 判定：是否把目标英文完整念完。漏 2 个以上实词、只念前半句、明显跳读 → false；口音重但词都念全 → true。
 complete=false 时 score 给 0、grade=retry，corrections 写清楚漏了什么。

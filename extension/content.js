@@ -471,7 +471,7 @@
         continue;
       }
 
-      setStatus("评分中，稍等十几秒…");
+      setStatus("评分中，大约 1 分钟…");
       const resp = await send({
         type: "SUBMIT_ATTEMPT",
         sessionId: state.sessionId,
