@@ -34,7 +34,7 @@
 **macOS / Linux**
 
 ```bash
-git clone <repo-url> ai-learning-api && cd ai-learning-api
+git clone <repo-url> ai-learn-english-chrome-extension && cd ai-learn-english-chrome-extension
 ./scripts/setup.sh      # 建 venv、装依赖、生成 .env（会提示粘 API Key）
 ./scripts/dev.sh        # 启动后端 http://127.0.0.1:8000
 ```
@@ -42,7 +42,7 @@ git clone <repo-url> ai-learning-api && cd ai-learning-api
 **Windows（PowerShell）**
 
 ```powershell
-git clone <repo-url> ai-learning-api; cd ai-learning-api
+git clone <repo-url> ai-learn-english-chrome-extension; cd ai-learn-english-chrome-extension
 .\scripts\setup.ps1     # 建 venv、装依赖、生成 .env（会提示粘 API Key）
 .\scripts\dev.ps1       # 启动后端 http://127.0.0.1:8000
 ```
@@ -85,8 +85,8 @@ python3.12 -V      # 应输出 Python 3.12.x
 
 ```bash
 mkdir -p ~/git && cd ~/git
-git clone <repo-url> ai-learning-api
-cd ai-learning-api
+git clone <repo-url> ai-learn-english-chrome-extension
+cd ai-learn-english-chrome-extension
 ```
 
 ### 4.3 一键准备
@@ -166,8 +166,8 @@ Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
 ```powershell
 mkdir $HOME\git
 cd $HOME\git
-git clone <repo-url> ai-learning-api
-cd ai-learning-api
+git clone <repo-url> ai-learn-english-chrome-extension
+cd ai-learn-english-chrome-extension
 ```
 
 > 路径**不要带中文和空格**（例如别放「桌面\我的项目」）。Python 虚拟环境、uvicorn 与部分依赖在非 ASCII 路径下容易出奇怪问题。
@@ -212,7 +212,7 @@ start http://127.0.0.1:8000/docs
 3. 目标填：
 
 ```powershell
-powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "C:\Users\<你>\git\ai-learning-api\scripts\dev.ps1"
+powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "C:\Users\<你>\git\ai-learn-english-chrome-extension\scripts\dev.ps1"
 ```
 
 4. 起始位置填项目目录。
@@ -293,7 +293,7 @@ curl.exe -X POST http://127.0.0.1:8000/plans/generate `
 **升级**
 
 ```bash
-cd ai-learning-api
+cd ai-learn-english-chrome-extension
 git pull
 ./scripts/setup.sh                 # 依赖有变化时补装（幂等）
 ./scripts/service.sh restart       # 或 Ctrl+C 后 ./scripts/dev.sh
@@ -313,7 +313,7 @@ git pull
 
 ```bash
 ./scripts/service.sh uninstall     # macOS 先停掉常驻
-rm -rf ai-learning-api             # 代码、venv、数据库、字幕一起删
+rm -rf ai-learn-english-chrome-extension             # 代码、venv、数据库、字幕一起删
 ```
 
 Windows：删掉项目文件夹，再到 `shell:startup` 里删掉快捷方式（如果配过自启）。插件在 `chrome://extensions` 里「移除」。

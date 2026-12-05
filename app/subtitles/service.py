@@ -33,7 +33,7 @@ class SubtitleCandidate:
 
 def _client() -> httpx.Client:
     return httpx.Client(base_url=settings.subtitle_api_base, timeout=30.0,
-                        headers={"User-Agent": "ai-learning-api/0.3"})
+                        headers={"User-Agent": "ai-learn-english-chrome-extension/0.3"})
 
 
 def search_titles(query: str, limit: int = 8) -> list[dict]:

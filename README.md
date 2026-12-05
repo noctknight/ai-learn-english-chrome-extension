@@ -65,14 +65,14 @@ Chrome 插件 (extension/)            FastAPI (app/)                    本地�
 
 ```bash
 # macOS / Linux
-git clone <your-fork-url> ai-learning-api && cd ai-learning-api
+git clone <your-fork-url> ai-learn-english-chrome-extension && cd ai-learn-english-chrome-extension
 ./scripts/setup.sh      # 建 venv、装依赖、生成 .env（会提示粘 API Key）
 ./scripts/dev.sh        # 释放 8000 端口并启动
 ```
 
 ```powershell
 # Windows（PowerShell）
-git clone <your-fork-url> ai-learning-api; cd ai-learning-api
+git clone <your-fork-url> ai-learn-english-chrome-extension; cd ai-learn-english-chrome-extension
 .\scripts\setup.ps1
 .\scripts\dev.ps1
 ```
@@ -183,7 +183,7 @@ curl -X POST http://127.0.0.1:8000/plans/generate \
 ## 项目结构
 
 ```
-ai-learning-api/
+ai-learn-english-chrome-extension/
 ├── app/
 │   ├── main.py            # FastAPI 入口、CORS、worker 生命周期
 │   ├── config.py          # VOCAB_* 配置
