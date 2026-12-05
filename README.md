@@ -41,12 +41,18 @@ cp .env.example .env    # 填入方舟 API Key
 ### 1. 生成学习计划
 
 ```bash
+# 按时间均匀覆盖全片：每 2 分钟一句（片长决定句数，100 分钟的片子约 45-50 句）
 curl -X POST http://127.0.0.1:8000/plans/generate \
   -H "Content-Type: application/json" \
-  -d '{"movie":"疯狂动物城","count":8,"enrich":true}'
+  -d '{"movie":"疯狂动物城","every_minutes":2,"enrich":true}'
+
+# 或者固定句数
+curl -X POST http://127.0.0.1:8000/plans/generate \
+  -H "Content-Type: application/json" \
+  -d '{"movie":"疯狂动物城","count":12,"enrich":true}'
 ```
 
-Agent 会自动：搜索影片 → 从 The Subtitle Database 公开 API 下载 SRT（仅语言学习用途）→ 分页浏览 1984 条字幕 → 选出适合儿童跟读的短句 → 为每句生成重点词。实测约 20-40 秒。
+Agent 会自动：搜索影片 → 从 The Subtitle Database 公开 API 下载 SRT（仅语言学习用途）→ 按时间段分桶选句 → 为每句生成重点词。`every_minutes` 模式下实测 47 个时间段、约 80 秒出 40 句。
 
 ### 2. 安装 Chrome 插件
 

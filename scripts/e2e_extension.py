@@ -46,7 +46,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--api", default="http://127.0.0.1:8000")
     ap.add_argument("--plan-id", type=int, default=1)
-    ap.add_argument("--headless", action="store_true", help="无头模式（部分环境扩展不加载）")
+    ap.add_argument("--headed", action="store_true", help="显示浏览器窗口（默认新版无头，同样能加载扩展）")
     ap.add_argument("--page-title", default="", help="页面模拟的片名，默认用计划标题；可传中文名验证别名匹配")
     args = ap.parse_args()
 
@@ -104,7 +104,8 @@ def main() -> int:
     with sync_playwright() as p:
         ctx = p.chromium.launch_persistent_context(
             str(tmp / "profile"),
-            headless=args.headless,
+            channel="chromium",          # 用完整 chromium 的新版无头，扩展才会加载
+            headless=not args.headed,
             args=[f"--disable-extensions-except={EXT_DIR}", f"--load-extension={EXT_DIR}",
                   "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream",
                   "--autoplay-policy=no-user-gesture-required"],

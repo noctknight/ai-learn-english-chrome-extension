@@ -7,7 +7,11 @@ from pydantic import BaseModel, Field, field_validator
 
 class PlanGenerateRequest(BaseModel):
     movie: str = Field(..., description="影片名，支持中文或英文")
-    count: int = Field(10, ge=3, le=30, description="计划句子数")
+    count: int = Field(10, ge=3, le=120, description="计划句子数（未指定间隔时生效）")
+    every_minutes: float | None = Field(
+        None, ge=0.5, le=30,
+        description="按固定时间间隔覆盖全片，如 2 表示每 2 分钟一句；设置后句数由影片时长决定",
+    )
     age_group: str = Field("kid", description="kid / adult")
     user_id: int | None = None
     enrich: bool = Field(True, description="是否为每句生成重点词")

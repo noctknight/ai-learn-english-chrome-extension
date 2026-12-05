@@ -26,7 +26,9 @@ def _enrich(line: str) -> list[dict]:
 def generate_plan(payload: PlanGenerateRequest, db: Session = Depends(get_db)):
     """由 ReAct Agent 自动搜片、下载合法字幕、选句并落库。"""
     try:
-        result = run_plan_agent(payload.movie, count=payload.count)
+        result = run_plan_agent(
+            payload.movie, count=payload.count, interval_minutes=payload.every_minutes
+        )
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"计划生成失败：{exc}") from exc
 

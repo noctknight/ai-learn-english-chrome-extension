@@ -5,6 +5,7 @@
 每一轮记录 thought / action / observation，便于前端与调试回放。
 """
 import json
+import re
 from dataclasses import dataclass, field
 
 from .. import llm
@@ -18,6 +19,7 @@ class PlanAgentState:
     timeline: list[dict] = field(default_factory=list)
     subtitle_path: str = ""
     selected: list[dict] = field(default_factory=list)
+    buckets: list[dict] = field(default_factory=list)
     trace: list[dict] = field(default_factory=list)
 
 
@@ -67,6 +69,28 @@ TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "scan_timeline",
+            "description": (
+                "按固定时间间隔扫描全片字幕，每个时间段返回一句最合适的跟读候选。"
+                "用于“每 N 分钟一句”这类需要均匀覆盖整部影片的计划。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "interval_minutes": {
+                        "type": "number",
+                        "description": "相邻两句的间隔分钟数，默认 2",
+                        "minimum": 0.5,
+                        "maximum": 30,
+                    }
+                },
+                "required": [],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "finalize_plan",
             "description": "提交最终学习计划。仅选择适合跟读的短句：5-14 个单词、语义完整、口语化、无生僻俚语、适合儿童理解。",
             "parameters": {
@@ -96,8 +120,12 @@ SYSTEM_PROMPT = """你是一个英语学习计划规划 Agent，服务对象是 
 工作流程（必须逐步执行）：
 1. 调用 search_movie 找到目标影片的 tmdb_id。
 2. 调用 load_subtitles 下载并解析字幕。
-3. 用 read_lines 分页浏览候选句（至少浏览 3 页、覆盖影片前中后段）。
-4. 挑选 {count} 句，调用 finalize_plan 提交。
+3. 选择选句方式：
+   - 若要求“按时间覆盖全片”（例如每 2 分钟一句，{interval_hint}）：调用 scan_timeline，它会按时间段各给一句候选；
+     **每个时间段的候选都要保留**，只有出现脏话、暴力、成人内容或明显残缺听不懂的句子时才丢弃，
+     保留数量应接近候选总数（通常 40-50 句）；按 index 全部提交 finalize_plan，
+     reason 写成“第 X 分钟左右：选它的理由”。不要因为“觉得不够精彩”而删减。
+   - 否则按目标句数挑选：用 read_lines 分页浏览候选句（至少浏览 3 页、覆盖影片前中后段），挑选 {count} 句提交。
 
 选句标准：
 - 5-14 个英文单词，句子完整、语法清晰；
@@ -107,6 +135,74 @@ SYSTEM_PROMPT = """你是一个英语学习计划规划 Agent，服务对象是 
 - 尽量覆盖不同场景与句型，避免重复。
 
 只输出工具调用，不要输出多余解释。"""
+
+
+# ---------- 时间轴分桶（按间隔均匀覆盖全片） ----------
+_WORD_RE = re.compile(r"[A-Za-z']+")
+_FILLER_RE = re.compile(
+    r"^(oh|ah|hmm|hey|wow|okay|ok|yes|no|yeah|uh|um|hm+)[\s,.!?]*$", re.I
+)
+_RUDE_RE = re.compile(
+    r"\b(dead|die|dies|kill|killed|murder|stupid|idiot|damn|hell|shit|fuck|sex)\b", re.I
+)
+
+
+def _score_line(cue: dict) -> int:
+    """给一句台词的可跟读程度打分（越高越合适）。"""
+    en = (cue.get("english") or "").strip()
+    if not en:
+        return -999
+    words = _WORD_RE.findall(en)
+    n = len(words)
+    score = 0
+    if 5 <= n <= 14:
+        score += 40
+    elif 4 <= n <= 18:
+        score += 20
+    else:
+        score -= 20
+    if en[-1] in ".!?":
+        score += 10          # 句子完整
+    if cue.get("chinese"):
+        score += 10          # 有中文字幕
+    if en[:1].isupper():
+        score += 5
+    if len(en) > 90:
+        score -= 20
+    if _FILLER_RE.match(en):
+        score -= 60          # 纯语气词，学了没意义
+    if en.endswith("...") or en.endswith("--"):
+        score -= 15          # 被截断的半句
+    if "♪" in en:
+        score -= 30          # 歌词
+    if _RUDE_RE.search(en):
+        score -= 40          # 不适合儿童的内容
+    return score
+
+
+def bucket_candidates(timeline: list[dict], interval_ms: int, min_score: int = 20) -> list[dict]:
+    """把全片按时间切成等长窗口，每个窗口挑一句最优候选，保证均匀覆盖。"""
+    buckets: dict[int, dict] = {}
+    for cue in timeline:
+        if not cue.get("english") or not cue.get("chinese"):
+            continue
+        score = _score_line(cue)
+        if score < min_score:
+            continue
+        key = int(cue["start_ms"] // interval_ms)
+        if key not in buckets or score > buckets[key]["score"]:
+            buckets[key] = {**cue, "score": score, "bucket": key}
+
+    # 相邻两句挨太近时只留分数高的，避免同一场景重复
+    picked: list[dict] = []
+    for key in sorted(buckets):
+        cue = buckets[key]
+        if picked and cue["start_ms"] - picked[-1]["start_ms"] < interval_ms * 0.55:
+            if cue["score"] > picked[-1]["score"]:
+                picked[-1] = cue
+            continue
+        picked.append(cue)
+    return picked
 
 
 def _tool_search_movie(state: PlanAgentState, args: dict) -> dict:
@@ -137,6 +233,22 @@ def _tool_read_lines(state: PlanAgentState, args: dict) -> dict:
     return {"offset": offset, "returned": len(chunk), "lines": chunk}
 
 
+def _tool_scan_timeline(state: PlanAgentState, args: dict) -> dict:
+    minutes = float(args.get("interval_minutes") or 2)
+    picks = bucket_candidates(state.timeline, int(minutes * 60_000))
+    state.buckets = picks
+    duration = round(state.timeline[-1]["end_ms"] / 60_000, 1) if state.timeline else 0
+    return {
+        "interval_minutes": minutes,
+        "duration_minutes": duration,
+        "bucket_count": len(picks),
+        "items": [
+            {k: c[k] for k in ("index", "start_ms", "end_ms", "english", "chinese")}
+            for c in picks
+        ],
+    }
+
+
 def _tool_finalize_plan(state: PlanAgentState, args: dict) -> dict:
     by_index = {c["index"]: c for c in state.timeline}
     picked = []
@@ -160,16 +272,37 @@ _HANDLERS = {
     "search_movie": _tool_search_movie,
     "load_subtitles": _tool_load_subtitles,
     "read_lines": _tool_read_lines,
+    "scan_timeline": _tool_scan_timeline,
     "finalize_plan": _tool_finalize_plan,
 }
 
 
-def run_plan_agent(movie_query: str, *, count: int = 12, max_steps: int = 14) -> dict:
-    """执行 ReAct 循环，返回选句计划与推理轨迹。"""
+def run_plan_agent(
+    movie_query: str,
+    *,
+    count: int = 12,
+    interval_minutes: float | None = None,
+    max_steps: int = 16,
+) -> dict:
+    """执行 ReAct 循环，返回选句计划与推理轨迹。
+
+    interval_minutes 不为空时，按固定时间间隔覆盖全片（如每 2 分钟一句），
+    句数由影片时长决定，count 只作为兜底提示。
+    """
     state = PlanAgentState()
+    if interval_minutes:
+        interval_hint = f"本次要求每 {interval_minutes:g} 分钟一句，覆盖全片"
+        user_msg = (
+            f"目标影片：{movie_query}，请生成覆盖全片、每 {interval_minutes:g} 分钟一句的跟读学习计划"
+            "（先 search_movie、load_subtitles，再 scan_timeline）。"
+        )
+    else:
+        interval_hint = "本次未指定间隔"
+        user_msg = f"目标影片：{movie_query}，请生成 {count} 句跟读学习计划。"
+
     messages: list[dict] = [
-        {"role": "system", "content": SYSTEM_PROMPT.format(count=count)},
-        {"role": "user", "content": f"目标影片：{movie_query}，请生成 {count} 句跟读学习计划。"},
+        {"role": "system", "content": SYSTEM_PROMPT.format(count=count, interval_hint=interval_hint)},
+        {"role": "user", "content": user_msg},
     ]
 
     for step in range(max_steps):
@@ -198,13 +331,32 @@ def run_plan_agent(movie_query: str, *, count: int = 12, max_steps: int = 14) ->
             messages.append({
                 "role": "tool",
                 "tool_call_id": call.get("id", ""),
-                "content": json.dumps(result, ensure_ascii=False)[:12000],
+                "content": json.dumps(result, ensure_ascii=False)[:30000],
             })
             state.trace.append({"step": step, "action": fn, "args": args,
                                 "observation": json.dumps(result, ensure_ascii=False)[:300]})
 
         if state.selected:
             break
+
+    # 兜底：模型没能定稿时，直接用分桶结果，保证覆盖全片
+    if not state.selected and state.buckets:
+        state.selected = [
+            {
+                "index": c["index"],
+                "start_ms": c["start_ms"],
+                "end_ms": c["end_ms"],
+                "english": c["english"],
+                "chinese": c["chinese"],
+                "reason": f"第 {c['start_ms'] // 60_000} 分钟：按间隔均匀覆盖",
+            }
+            for c in state.buckets
+        ]
+        state.trace.append({
+            "step": "fallback",
+            "action": "bucket_candidates",
+            "observation": f"模型未定稿，使用分桶兜底 {len(state.selected)} 句",
+        })
 
     return {
         "selected": state.selected,
