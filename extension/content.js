@@ -480,7 +480,9 @@
         done = true;
         clearInterval(iv);
         logSpeech({ lang: langPrefix, text: String(text).slice(0, 40), ms: Date.now() - startedAt });
-        resolve();
+        // 句子间留一小段呼吸，别让两句黏在一起
+        const gap = /[。！？!?]$/.test(String(text).trim()) ? 320 : 200;
+        setTimeout(resolve, gap);
       };
       u.onstart = () => { started = true; };
       // Chrome 有时提前触发 onend（尤其长中文句子），此时声音还在放，不能被它带跑
@@ -694,7 +696,7 @@
     if (d.ielts) badges.push(`<span>雅思 ${escapeHtml(d.ielts)}</span>`);
     if ((d.gre_words || []).length) badges.push(`<span class="gre">GRE ${escapeHtml(d.gre_words.join(" / "))}</span>`);
     (d.words || []).slice(0, 4).forEach((w) => {
-      badges.push(`<span>${escapeHtml(w.word)} ${escapeHtml(w.meaning)}</span>`);
+      badges.push(`<span>${escapeHtml(w.word)} ${escapeHtml(simpleMeaning(w.meaning))}</span>`);
     });
     $("badges").innerHTML = badges.join("");
     $("grammar").innerHTML = (d.grammar || [])
@@ -779,6 +781,14 @@
     return true;
   }
 
+  // 一个词只念一个义项：模型偶尔还会给「猎物；被捕食的动物」，这里再兜一层
+  const simpleMeaning = (m) => {
+    const t = String(m || "").trim();
+    if (!t) return "";
+    if (/电影里(指|是|说)/.test(t)) return t;
+    return t.split(/[；;]/)[0].trim();
+  };
+
   async function drillWords(item, alive) {
     const brief = state.briefs[item.id];
     const words = ((brief && brief.words) || [])
@@ -789,13 +799,14 @@
     for (let i = 0; i < words.length; i++) {
       if (!alive()) return false;
       const w = words[i];
-      const meaning = w.meaning ? `（${w.meaning}）` : "";
+      const mean = simpleMeaning(w.meaning);
+      const meaning = mean ? `（${mean}）` : "";
       setStatus(`单词 ${i + 1}/${words.length}：${w.word}${meaning}`);
       await sayEn(w.word);
       if (!alive()) return false;
-      if (w.meaning) {
+      if (mean) {
         // 词义已经带“电影里指…通常指…”这种对比时，直接念，别再加“意思是”套一层
-        const m = tidyZh(w.meaning);
+        const m = tidyZh(mean);
         await sayZh(/电影里(指|是|说)|电影中指/.test(m) ? `${m}。` : `意思是，${m}。`);
         if (!alive()) return false;
       }
@@ -898,8 +909,8 @@
     const wordsDone = await drillWords(item, alive);
     if (!alive() || !wordsDone) return;
 
-    setStatus("暂停一下…");
-    await sayZh("暂停一下。");
+    setStatus("我们现在学习下整句…");
+    await sayZh("我们现在学习下整句，暂停一下。");
     if (!alive()) return;
     await sayEn(item.english);
     if (!alive()) return;
@@ -1027,7 +1038,7 @@
         badges.push(`<span class="gre">GRE ${escapeHtml(d.level.gre_words.join(" / "))}</span>`);
       }
       (d.words || []).slice(0, 4).forEach((w) => {
-        badges.push(`<span>${escapeHtml(w.word)} ${escapeHtml(w.meaning)}</span>`);
+        badges.push(`<span>${escapeHtml(w.word)} ${escapeHtml(simpleMeaning(w.meaning))}</span>`);
       });
       $("badges").innerHTML = badges.join("");
       $("grammar").innerHTML = (d.grammar || []).slice(0, 2)
