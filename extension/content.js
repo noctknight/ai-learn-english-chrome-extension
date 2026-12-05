@@ -146,10 +146,12 @@
       .shell::before { content: ""; position: absolute; inset: 0 0 auto; height: 160px; pointer-events: none;
         background: radial-gradient(120% 100% at 18% 0%, rgba(78,150,255,.20), rgba(10,18,34,0) 70%); }
       .orbRow { display: flex; flex-direction: column; align-items: center; gap: 2px;
-        margin: -4px 0 2px; pointer-events: none; }
-      .orb { width: 104px; height: 104px; display: block; }
+        margin: -2px 0 4px; pointer-events: none; }
+      .orb { width: 52%; aspect-ratio: 1 / 1; height: auto; display: block; }
+      /* 学习卡片展开时把光球收一档，别把句子和按钮挤出面板 */
+      .shell.busy .orb { width: 30%; }
       .orbText { font-size: 10px; letter-spacing: .18em; color: #6d86ab; white-space: nowrap; }
-      .shell.compact .orb { width: 78px; height: 78px; }
+      .shell.compact .orb { width: 40%; }
       .shell.compact .orbText { display: none; }
       .shell.compact { padding: 12px 14px 10px; gap: 8px; border-radius: 14px; }
       .shell.compact .en { font-size: 21px; margin: 6px 0; }
@@ -306,21 +308,29 @@
     const cv = $("orb");
     const g = cv.getContext("2d");
     const DPR = Math.min(2, window.devicePixelRatio || 1);
-    const S = 62;                       // 绘图坐标系
-    const SHOW = 104;                   // 实际显示边长（CSS 同值）
-    const K = SHOW / S;
-    cv.width = S * K * DPR;
-    cv.height = S * K * DPR;
-    g.scale(DPR * K, DPR * K);
+    const S = 62;                       // 绘图坐标系（所有几何都按 62 单位写）
+    // 尺寸由 CSS 决定（约占面板一半宽），这里按实际像素重设分辨率，避免放大后发虚
+    function fit() {
+      const w = Math.max(48, Math.round(cv.clientWidth || 180));
+      if (cv.width === Math.round(w * DPR)) return;
+      cv.width = Math.round(w * DPR);
+      cv.height = Math.round(w * DPR);
+      g.setTransform((DPR * w) / S, 0, 0, (DPR * w) / S, 0, 0);
+    }
+    fit();
+    try { new ResizeObserver(fit).observe(cv); } catch (e) { /* 老内核没有也不影响 */ }
     const C = S / 2;
-    const N = 96;
+    // 三层粒子：外层壳（主体）、内层薄雾（撑厚度）、少量游离亮点
+    const N = 160;
     const parts = [];
     for (let i = 0; i < N; i += 1) {
+      const kind = i % 10 < 3 ? "inner" : i % 17 === 0 ? "spark" : "shell";
       parts.push({
-        a: (i / N) * Math.PI * 2 + Math.random() * 0.18,
-        r: 15 + Math.random() * 5,
+        a: (i / N) * Math.PI * 2 + Math.random() * 0.2,
+        r: kind === "inner" ? 5 + Math.random() * 9 : kind === "spark" ? 22 + Math.random() * 3 : 15 + Math.random() * 5,
         w: 0.55 + Math.random() * 1.1,
         ph: Math.random() * Math.PI * 2,
+        kind,
       });
     }
     const LABEL = { idle: "等待", speaking: "讲解中", listening: "在听你说" };
@@ -361,12 +371,12 @@
       for (const p of parts) {
         let x;
         let y;
-        let alpha = 0.8;
+        let alpha = p.kind === "inner" ? 0.34 : 0.8;
         if (listening) {
           // 双纽线 x=cos u/(1+sin²u)，y=sin u·cos u/(1+sin²u)，跑起来就是一个横着的 8
           const u = p.a + t * (1.1 + p.w * 0.3);
           const den = 1 + Math.sin(u) * Math.sin(u);
-          const A = 19 * (1 + smooth * 0.4);
+          const A = (p.kind === "inner" ? 13 : 19) * (1 + smooth * 0.4);
           x = C + (A * Math.cos(u)) / den;
           y = C + (A * Math.sin(u) * Math.cos(u)) / den;
           alpha = 0.5 + 0.5 * Math.abs(Math.cos(u));
@@ -382,22 +392,23 @@
         }
         g.fillStyle = `rgba(${tint},${Math.max(0.18, Math.min(1, alpha))})`;
         g.beginPath();
-        g.arc(x, y, 1.0 + p.w * 0.55 + (speaking ? smooth * 0.5 : 0), 0, Math.PI * 2);
+        const dot = p.kind === "inner" ? 0.7 + p.w * 0.35 : 1.0 + p.w * 0.55;
+        g.arc(x, y, dot + (speaking ? smooth * 0.5 : 0), 0, Math.PI * 2);
         g.fill();
       }
       g.globalCompositeOperation = "source-over";
       if (mode === "idle") {
         // 一圈慢慢扫过去的弧线：粒子是对称的，靠它才看得出“在自转”
         const ang = t * 0.5;
-        g.strokeStyle = "rgba(140,210,255,.65)";
-        g.lineWidth = 1.8;
+        g.strokeStyle = "rgba(140,210,255,.55)";
+        g.lineWidth = 1.2;
         g.lineCap = "round";
         g.beginPath();
         g.arc(C, C, 24, ang, ang + Math.PI * 0.42);
         g.stroke();
         g.fillStyle = "rgba(200,240,255,.9)";
         g.beginPath();
-        g.arc(C + Math.cos(ang + Math.PI * 0.42) * 24, C + Math.sin(ang + Math.PI * 0.42) * 24, 1.6, 0, Math.PI * 2);
+        g.arc(C + Math.cos(ang + Math.PI * 0.42) * 24, C + Math.sin(ang + Math.PI * 0.42) * 24, 1.3, 0, Math.PI * 2);
         g.fill();
       } else if (mode === "speaking") {
         // 说话时套一圈随音量鼓胀的环
@@ -841,6 +852,7 @@
     $("record").disabled = true;
     $("record").textContent = "重读一遍";
     $("card").classList.remove("hidden");
+    $("shell").classList.add("busy");
     $("idle").classList.add("hidden");
     renderNext();
     loadBrief(item);
@@ -868,6 +880,7 @@
     state.activeItem = null;
     state.running = false;
     $("card").classList.add("hidden");
+    $("shell").classList.remove("busy");
     renderNext();
     syncBubble();
   }
