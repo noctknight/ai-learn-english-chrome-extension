@@ -18,9 +18,9 @@ data/*.sqlite3
 data/events/
 data/e2e_*.png
 
-# 运行时下载的字幕（仅保留素材样例入库）
+# 运行时下载 / 自行提供的字幕，一律不入库（版权与隐私）
 subtitles/*.srt
-!subtitles/zootopia_2016_bilingual.srt
+subtitles/*.zip
 
 # 系统文件
 .DS_Store
