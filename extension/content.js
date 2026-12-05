@@ -450,11 +450,21 @@
     return same.find((v) => prefer.test(v.name)) || same[0] || null;
   }
 
+  const speechLog = [];
+  function logSpeech(entry) {
+    speechLog.push(entry);
+    if (speechLog.length > 6) speechLog.shift();
+    try { host.dataset.speech = JSON.stringify(speechLog); } catch (e) { /* ignore */ }
+  }
+
   function speak(text, langPrefix) {
     return new Promise((resolve) => {
       if (!text || !window.speechSynthesis) return resolve();
       const voice = pickVoice(langPrefix);
-      if (!voice) return resolve();          // 没有对应语音就别用错声音硬读
+      if (!voice) {
+        logSpeech({ lang: langPrefix, text: String(text).slice(0, 40), skipped: "no-voice" });
+        return resolve();                    // 没有对应语音就别用错声音硬读
+      }
       try { speechSynthesis.cancel(); } catch { /* ignore */ }
       const u = new SpeechSynthesisUtterance(text);
       u.voice = voice;
@@ -462,13 +472,36 @@
       u.rate = langPrefix === "zh" ? 0.95 : 0.85;
       u.pitch = 1;
       let done = false;
-      const finish = () => { if (done) return; done = true; resolve(); };
-      u.onend = finish;
+      let started = false;
+      const startedAt = Date.now();
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearInterval(iv);
+        logSpeech({ lang: langPrefix, text: String(text).slice(0, 40), ms: Date.now() - startedAt });
+        resolve();
+      };
+      u.onstart = () => { started = true; };
+      // Chrome 有时提前触发 onend（尤其长中文句子），此时声音还在放，不能被它带跑
+      u.onend = () => {
+        started = true;
+        if (speechSynthesis.speaking || speechSynthesis.pending) return;
+        finish();
+      };
       u.onerror = finish;
-      // Chrome 偶尔不触发 onend，按长度兜底
-      setTimeout(finish, Math.min(15000, 1500 + text.length * 110));
       speechSynthesis.speak(u);
       window.__lastUtterance = u;           // 防 GC 导致 onend 丢失
+
+      // 兜底：Chrome 偶尔不触发 onend，也有长句提前 onend。按“还在不在说”判断，
+      // 中文按字估、英文按字符估，最长 30s，避免中文释义被腰斩就跳去跟读。
+      const budget = Math.min(30000, langPrefix === "zh" ? 2000 + text.length * 320 : 1500 + text.length * 110);
+      let waited = 0;
+      const iv = setInterval(() => {
+        if (done) return;
+        waited += 200;
+        if (started && !speechSynthesis.speaking && !speechSynthesis.pending) { finish(); return; }
+        if (waited >= budget) finish();
+      }, 200);
     });
   }
 
@@ -697,6 +730,27 @@
   const sayZh = (text) => speak(text, "zh");
   const sayEn = (text) => speak(text, "en");
   const tidyZh = (t) => String(t || "").replace(/[「」“”《》"]/g, "").trim();
+  // 从 focus_word / corrections 里挑出「这句里真实存在的英文词」，用来做发音示范
+  const demoWords = (d, item) => {
+    const out = [];
+    const text = String((item && item.english) || "");
+    const add = (w) => {
+      const word = String(w || "").replace(/[^A-Za-z'-]/g, "");
+      if (word.length < 2) return;
+      if (!new RegExp(`\\b${word.replace(/[-']/g, "\\$&")}\\b`, "i").test(text)) return;
+      if (out.some((x) => x.toLowerCase() === word.toLowerCase())) return;
+      out.push(word);
+    };
+    if (d.focus_word) add(d.focus_word);
+    (d.corrections || []).forEach((c) => {
+      const t = `${c.detail || ""} ${c.tip || ""}`;
+      (t.match(/[A-Za-z][A-Za-z'-]+/g) || []).forEach(add);
+    });
+    return out.slice(0, 3);
+  };
+
+  const feedbackText = (d) => String((d && d.overall_feedback) || "").trim();
+
   const shortTip = (d) => {
     const c = (d.corrections || [])[0];
     const raw = c ? String(c.tip || c.detail || "") : "";
@@ -787,6 +841,12 @@
           const fix = (d.corrections || [])[0];
           setStatus(`单词 ${w.word}：${d.score} 分 —— ${fix ? (fix.tip || fix.detail) : "再清晰一点"}`);
           await sayZh("让我们再试一次。");
+          if (!alive()) return false;
+          await sayZh("听我读一遍。");
+          if (!alive()) return false;
+          await sayEn(w.word);                 // 失败后一定有正确发音范例
+          if (!alive()) return false;
+          await sayZh("跟我读。");
           if (!alive()) return false;
         }
       }
@@ -943,30 +1003,53 @@
     }
 
     if (passed) {
-      const advice = shortTip(d);
-      const line = advice
-        ? `非常棒。要是${advice}，就更好了。我们继续看哦。`
+      const fb = feedbackText(d);
+      const words = demoWords(d, item);
+      const line = fb
+        ? (/继续看/.test(fb) ? fb : fb.replace(/[。！!\s]+$/, "") + "。我们继续看哦。")
         : "非常棒。我们继续看哦。";
       setStatus("通过，继续看电影", true);
       item.done = true;
       renderHeader();
       const token = state.cycleToken;
-      sayZh(line).then(() => {
+      sayZh(line).then(async () => {
         if (token !== state.cycleToken) return;   // 期间按了跳过或换了句子
+        // 有“再读清楚一点”的词就先示范，示范完再收起继续看电影
+        for (const w of words) {
+          if (token !== state.cycleToken) return;
+          await sayEn(w);
+          if (token !== state.cycleToken) return;
+          await sleep(120);
+        }
+        if (token !== state.cycleToken) return;
         hideCard();
         resumeVideo();
       });
     } else {
-      if (d.next_action === "drill_word" && d.focus_word) {
-        setStatus(`先补 ${d.focus_word} 这个单词，再点重读`, true);
-        sayZh("让我们再试一次。先练一下这个单词。").then(() => sayEn(d.focus_word));
-      } else {
-        setStatus("再读一遍会更好", true);
-        sayZh("让我们再试一次。");
-      }
+      // 完整反馈一定要念出来，再给“怎么改”的发音范例
+      const fb = feedbackText(d) || "让我们再试一次。";
+      const words = demoWords(d, item);
+      setStatus(fb.slice(0, 46), true);
       state.running = false;
       $("record").disabled = false;
       $("record").textContent = "再读一遍";
+
+      const token = state.cycleToken;
+      (async () => {
+        await sayZh(fb);
+        for (const w of words) {
+          if (token !== state.cycleToken) return;
+          await sayEn(w);
+          if (token !== state.cycleToken) return;
+          await sleep(120);
+        }
+        if (token !== state.cycleToken) return;
+        await sayZh("听我读一遍完整句子。");
+        if (token !== state.cycleToken) return;
+        await sayEn(item.english);
+        if (token !== state.cycleToken) return;
+        await sayZh("你来试一次。");
+      })();
     }
   }
 
@@ -1196,6 +1279,14 @@
       state.offsetMs = 0;
     }
     $("offVal").textContent = (state.offsetMs / 1000).toFixed(1) + "s";
+
+    try {
+      const has = (prefix) => speechSynthesis.getVoices()
+        .some((v) => v.lang.replace("_", "-").toLowerCase().startsWith(prefix));
+      if (!has("zh")) {
+        $("sub").innerHTML += '<div style="color:#ffb3b3;margin-top:4px">未检测到中文语音，中文讲解会静音（系统设置里装个 Tingting / Meijia）</div>';
+      }
+    } catch (e) { /* ignore */ }
 
     const h = await send({ type: "HISTORY", limit: 20 });
     if (h && h.ok) state.history = h.data || [];
