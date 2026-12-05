@@ -5,21 +5,36 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_prefix="VOCAB_", extra="ignore")
 
     database_url: str = "sqlite:///./data/vocab.db"
+    data_dir: str = "./data"
 
-    # 火山引擎方舟（Ark）配置，OpenAI 兼容接口
+    # 火山引擎方舟（Ark）OpenAI 兼容接口
     llm_base_url: str = "https://ark.cn-beijing.volces.com/api/v3"
     llm_api_key: str = ""
-    llm_model: str = "doubao-seed-2-1-lite-260915"  # 也可填接入点 ID（ep-xxxx）
-    llm_timeout_seconds: float = 30.0
+
+    # 文本模型：学习计划规划、台词分析、ReAct 推理、主对话
+    chat_model: str = "deepseek-v4-1-flash-261017"
+    # 音频理解模型：跟读转写与发音/翻译判断
+    audio_model: str = "doubao-seed-2-1-lite-260915"
+    # 兼容旧字段
+    llm_model: str = "deepseek-v4-1-flash-261017"
+
+    llm_timeout_seconds: float = 60.0
     llm_enabled: bool = False
 
-    # 中文释义语音合成（方舟 OpenAI 兼容 /audio/speech）
+    # 中文释义语音合成（方舟 /audio/speech）
     tts_model: str = "doubao-seed-tts"
     tts_voice: str = "zh_female_vv_uranus_bigtts"
     tts_format: str = "mp3"
 
     # 跟读判定通过线（0-100）
     pass_score: int = 70
+
+    # 字幕源（公开 API，仅用于语言学习）
+    subtitle_api_base: str = "https://api.thesubtitledb.org"
+    subtitle_dir: str = "./subtitles"
+
+    # self-host worker
+    worker_enabled: bool = True
 
 
 settings = Settings()

@@ -99,3 +99,78 @@ class ReviewLog(Base):
     judge_source: Mapped[str] = mapped_column(String(32), default="llm")  # llm / fallback
     feedback: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), index=True)
+
+
+# ---------- 影片学习计划 ----------
+
+class LearningPlan(Base):
+    """一部影片的学习计划，由 ReAct Agent 生成。"""
+
+    __tablename__ = "learning_plans"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
+    title: Mapped[str] = mapped_column(String(256), index=True)       # 影片名（匹配用）
+    tmdb_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    subtitle_path: Mapped[str] = mapped_column(String(512), default="")
+    age_group: Mapped[str] = mapped_column(String(32), default="kid")  # kid / adult
+    status: Mapped[str] = mapped_column(String(32), default="ready")   # ready / learning / done
+    item_count: Mapped[int] = mapped_column(Integer, default=0)
+    trace_json: Mapped[str] = mapped_column(Text, default="[]")
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), index=True)
+
+    items: Mapped[list["PlanItem"]] = relationship(back_populates="plan", cascade="all, delete-orphan")
+
+
+class PlanItem(Base):
+    """计划中的一句跟读表达。"""
+
+    __tablename__ = "plan_items"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    plan_id: Mapped[int] = mapped_column(ForeignKey("learning_plans.id"), index=True)
+    seq: Mapped[int] = mapped_column(Integer, default=0)
+    start_ms: Mapped[int] = mapped_column(Integer, default=0)
+    end_ms: Mapped[int] = mapped_column(Integer, default=0)
+    english: Mapped[str] = mapped_column(String(512), default="")
+    chinese: Mapped[str] = mapped_column(String(512), default="")
+    focus_words: Mapped[str] = mapped_column(Text, default="[]")   # JSON: 重点词
+    reason: Mapped[str] = mapped_column(String(512), default="")
+    best_score: Mapped[int] = mapped_column(Integer, default=0)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    done: Mapped[bool] = mapped_column(Boolean, default=False)
+
+    plan: Mapped[LearningPlan] = relationship(back_populates="items")
+
+
+# ---------- 观看学习会话 ----------
+
+class StudySession(Base):
+    __tablename__ = "study_sessions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
+    plan_id: Mapped[int] = mapped_column(ForeignKey("learning_plans.id"), index=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    status: Mapped[str] = mapped_column(String(32), default="active")  # active / ended
+    watched_ms: Mapped[int] = mapped_column(Integer, default=0)
+    total_score: Mapped[int] = mapped_column(Integer, default=0)
+    passed_items: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class StudyEvent(Base):
+    """一次跟读尝试的事件（worker 异步落盘）。"""
+
+    __tablename__ = "study_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    session_id: Mapped[int] = mapped_column(ForeignKey("study_sessions.id"), index=True)
+    plan_item_id: Mapped[int] = mapped_column(ForeignKey("plan_items.id"), index=True)
+    action: Mapped[str] = mapped_column(String(32), default="read")  # pause / read / skip
+    score: Mapped[int] = mapped_column(Integer, default=0)
+    passed: Mapped[bool] = mapped_column(Boolean, default=False)
+    study_ms: Mapped[int] = mapped_column(Integer, default=0)        # 本次学习耗时
+    recognized_english: Mapped[str] = mapped_column(String(512), default="")
+    feedback: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), index=True)

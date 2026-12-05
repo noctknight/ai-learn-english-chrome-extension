@@ -1,0 +1,84 @@
+"""学习计划与会话的请求/响应模型。"""
+from datetime import datetime
+
+from pydantic import BaseModel, Field
+
+
+class PlanGenerateRequest(BaseModel):
+    movie: str = Field(..., description="影片名，支持中文或英文")
+    count: int = Field(10, ge=3, le=30, description="计划句子数")
+    age_group: str = Field("kid", description="kid / adult")
+    user_id: int | None = None
+    enrich: bool = Field(True, description="是否为每句生成重点词")
+
+
+class PlanItemOut(BaseModel):
+    id: int
+    seq: int
+    start_ms: int
+    end_ms: int
+    english: str
+    chinese: str
+    focus_words: list[dict] = []
+    reason: str = ""
+    best_score: int = 0
+    attempts: int = 0
+    done: bool = False
+
+    model_config = {"from_attributes": True}
+
+
+class PlanOut(BaseModel):
+    id: int
+    title: str
+    tmdb_id: int | None
+    age_group: str
+    status: str
+    item_count: int
+    created_at: datetime
+    items: list[PlanItemOut] = []
+
+    model_config = {"from_attributes": True}
+
+
+class PlanGenerateResponse(BaseModel):
+    plan_id: int
+    title: str
+    item_count: int
+    subtitle_path: str
+    trace: list[dict] = []
+
+
+class MatchOut(BaseModel):
+    matched: bool
+    plan_id: int | None = None
+    title: str | None = None
+    item_count: int | None = None
+
+
+class SessionStartOut(BaseModel):
+    session_id: int
+    plan_id: int
+    title: str
+    items: list[PlanItemOut]
+
+
+class AttemptResult(BaseModel):
+    plan_item_id: int
+    score: int
+    passed: bool
+    best_score: int
+    done: bool
+    recognized_english: str
+    recognized_chinese: str
+    pronunciation_feedback: str
+    meaning_feedback: str
+    overall_feedback: str
+
+
+class SessionEndOut(BaseModel):
+    session_id: int
+    watched_ms: int
+    total_score: int
+    passed_items: int
+    ended_at: datetime

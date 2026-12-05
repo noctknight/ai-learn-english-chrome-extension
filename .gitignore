@@ -14,6 +14,12 @@ venv/
 # 本地数据库
 data/*.db
 data/*.sqlite3
+# worker 落盘的事件流水（运行时产物）
+data/events/
+
+# 运行时下载的字幕（仅保留素材样例入库）
+subtitles/*.srt
+!subtitles/zootopia_2016_bilingual.srt
 
 # 系统文件
 .DS_Store

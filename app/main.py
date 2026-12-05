@@ -1,16 +1,39 @@
-from fastapi import FastAPI
+from contextlib import asynccontextmanager
 
-from .database import Base, engine
-from .database import SessionLocal
-from .routers import analysis, records, reviews, stats, users, words
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from .config import settings
+from .database import Base, SessionLocal, engine
+from .routers import analysis, plan, records, reviews, session, stats, users, words
 from .seed import seed_database
+from .worker.local_worker import worker
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    if settings.worker_enabled:
+        worker.start()
+    yield
+    if settings.worker_enabled:
+        worker.drain(timeout=2.0)
+        worker.stop()
 
 
 def create_app() -> FastAPI:
     app = FastAPI(
         title="AI学习API",
-        description="英语学习纯 API：台词分析、语音评估与 TTS、对错归因、记忆衰减复习",
-        version="0.2.0",
+        description="影片跟读学习：ReAct 计划生成、合法字幕、音频模型评分、本地 worker 落盘",
+        version="0.3.0",
+        lifespan=lifespan,
+    )
+
+    # 本地服务，供 Chrome 插件与本机调试直连
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_methods=["*"],
+        allow_headers=["*"],
     )
 
     Base.metadata.create_all(bind=engine)
@@ -22,16 +45,27 @@ def create_app() -> FastAPI:
     finally:
         db.close()
 
-    app.include_router(analysis.router)
-    app.include_router(users.router)
-    app.include_router(words.router)
-    app.include_router(reviews.router)
-    app.include_router(records.router)
-    app.include_router(stats.router)
+    for r in (analysis, users, words, reviews, records, plan, session, stats):
+        app.include_router(r.router)
 
     @app.get("/health", tags=["meta"])
     def health():
-        return {"status": "ok"}
+        return {
+            "status": "ok",
+            "chat_model": settings.chat_model,
+            "audio_model": settings.audio_model,
+            "worker_pending": worker.pending,
+            "worker_processed": worker.processed,
+        }
+
+    @app.get("/worker/status", tags=["meta"])
+    def worker_status():
+        return {
+            "enabled": settings.worker_enabled,
+            "pending": worker.pending,
+            "processed": worker.processed,
+            "failed": worker.failed,
+        }
 
     return app
 

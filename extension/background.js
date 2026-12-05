@@ -1,0 +1,50 @@
+// 后台：统一转发 API 请求（扩展上下文不受页面 CORS 限制）
+const DEFAULT_API = "http://127.0.0.1:8000";
+
+async function getApiBase() {
+  const { apiBase } = await chrome.storage.sync.get({ apiBase: DEFAULT_API });
+  return (apiBase || DEFAULT_API).replace(/\/$/, "");
+}
+
+async function apiFetch(path, options = {}) {
+  const base = await getApiBase();
+  const resp = await fetch(base + path, options);
+  const text = await resp.text();
+  let data;
+  try { data = JSON.parse(text); } catch { data = { raw: text }; }
+  if (!resp.ok) {
+    throw new Error(data.detail || `HTTP ${resp.status}`);
+  }
+  return data;
+}
+
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  (async () => {
+    try {
+      if (msg.type === "MATCH_PLAN") {
+        const q = new URLSearchParams({ title: msg.title });
+        return sendResponse({ ok: true, data: await apiFetch(`/plans/match?${q}`) });
+      }
+      if (msg.type === "START_SESSION") {
+        return sendResponse({ ok: true, data: await apiFetch(`/plans/${msg.planId}/start`, { method: "POST" }) });
+      }
+      if (msg.type === "SUBMIT_ATTEMPT") {
+        const form = new FormData();
+        form.append("plan_item_id", String(msg.planItemId));
+        form.append("study_ms", String(msg.studyMs || 0));
+        form.append("audio", msg.audio, "reading.wav");
+        return sendResponse({ ok: true, data: await apiFetch(`/sessions/${msg.sessionId}/attempt`, { method: "POST", body: form }) });
+      }
+      if (msg.type === "END_SESSION") {
+        return sendResponse({ ok: true, data: await apiFetch(`/sessions/${msg.sessionId}/end`, { method: "POST" }) });
+      }
+      if (msg.type === "HEALTH") {
+        return sendResponse({ ok: true, data: await apiFetch("/health") });
+      }
+      sendResponse({ ok: false, error: "unknown message" });
+    } catch (err) {
+      sendResponse({ ok: false, error: String(err.message || err) });
+    }
+  })();
+  return true; // 异步响应
+});

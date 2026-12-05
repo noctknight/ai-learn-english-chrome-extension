@@ -1,106 +1,97 @@
 # AI学习API
 
-面向英语电影学习场景的纯 API 子项目：从电影台词切分高价值词汇与句子，评估用户的英文复述与中文解释（错误时生成语音中文释义），把对错归因到重点词汇，并基于记忆衰减曲线安排复习（不认识的高频复习、认识的低频复习）。
+面向"看电影学英语"的本地化学习平台：ReAct Agent 自动找片、下载合法字幕、生成跟读计划；Chrome 插件在爱奇艺播放到学习点时自动暂停，让用户跟读英文并口述中文意思，音频模型评分后记录学习时长与分数，供后续复习。
 
-## 目录结构
+## 架构
 
 ```
-ai学习api/
-├── app/
-│   ├── main.py            # 应用入口，建表 + 播种
-│   ├── config.py          # 环境变量配置（前缀 VOCAB_）
-│   ├── database.py        # SQLAlchemy / SQLite
-│   ├── models.py          # words / users / user_word_states / review_logs
-│   ├── schemas.py         # Pydantic 模型
-│   ├── srs.py             # 间隔重复 + 遗忘曲线调度
-│   ├── llm.py             # 台词分析、语音评估、TTS
-│   ├── seed.py            # 105 个高频词种子
-│   └── routers/           # analysis / users / words / reviews / records / stats
-├── scripts/import_words.py
-├── tests/
-├── data/                  # SQLite 数据库（首次启动自动生成）
-├── requirements.txt
-└── .env.example
+Chrome 插件 (extension/)          FastAPI (app/)                本地存储
+┌────────────────────┐   HTTP   ┌──────────────────────┐   ┌──────────────────┐
+│ 爱奇艺页面注入      │ ───────> │ /plans/generate      │   │ SQLite            │
+│ 时间轴触发暂停      │          │  ReAct Agent          │──>│ data/vocab.db     │
+│ 录音(PCM→WAV)      │          │  ├ 搜片/下字幕/选句    │   │ data/events/*.jsonl│
+│ 表达卡片+评分展示   │ <─────── │ /plans/{id}/start     │   │ self-host worker  │
+└────────────────────┘          │ /sessions/{id}/attempt│   └──────────────────┘
+                                │  audio模型评分 → worker│
+                                └──────────────────────┘
 ```
+
+## 双模型分工
+
+| 用途 | 模型 | 位置 |
+|---|---|---|
+| 计划规划 ReAct、台词分析、主对话 | `deepseek-v4-1-flash-261017` | `VOCAB_CHAT_MODEL` |
+| 跟读录音转写、发音与中文释义判断 | `doubao-seed-2-1-lite-260915` | `VOCAB_AUDIO_MODEL` |
+| 中文释义语音合成 | `doubao-seed-tts` | `VOCAB_TTS_MODEL` |
+
+均为火山引擎方舟 OpenAI 兼容接口，`VOCAB_LLM_BASE_URL=https://ark.cn-beijing.volces.com/api/v3`。
 
 ## 快速开始
 
 ```bash
-# 建议 Python 3.12（3.14 部分依赖无预编译包）
-python3.12 -m venv .venv
-source .venv/bin/activate
+cd ~/git/ai-learning-api
+python3.12 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-
-cp .env.example .env   # 填入方舟 API Key、模型与 TTS 配置
-uvicorn app.main:app --reload --port 8000
-# 交互式文档：http://127.0.0.1:8000/docs
+cp .env.example .env    # 填入方舟 API Key
+python -m uvicorn app.main:app --port 8000
 ```
 
-## 三个核心 API
+接口文档：<http://127.0.0.1:8000/docs>
 
-### API1：台词分析 `POST /analysis/line`
-
-输入当前电影台词（可为空），大模型切分出最有学习价值的词汇和句子。
+### 1. 生成学习计划
 
 ```bash
-curl -X POST http://127.0.0.1:8000/analysis/line \
+curl -X POST http://127.0.0.1:8000/plans/generate \
   -H "Content-Type: application/json" \
-  -d '{"line":"I am going to make him an offer he cannot refuse."}'
-# -> {"words":[{"word":"offer","pos":"n.","meaning":"提议","difficulty":2,"reason":"..."} ...],
-#     "sentences":[{"text":"make him an offer","note":"双宾语结构"}]}
+  -d '{"movie":"疯狂动物城","count":8,"enrich":true}'
 ```
 
-### API2：语音评估与 TTS 释义 `POST /learning/speech`
+Agent 会自动：搜索影片 → 从 The Subtitle Database 公开 API 下载 SRT（仅语言学习用途）→ 分页浏览 1984 条字幕 → 选出适合儿童跟读的短句 → 为每句生成重点词。实测约 20-40 秒。
 
-上传一条录音（用户先复述英文、再口头给中文解释），返回发音与释义两组判断；**中文释义错误时，调用方舟 TTS 生成语音中文释义**（base64 返回），释义正确时该字段为 null。
+### 2. 安装 Chrome 插件
+
+1. 打开 `chrome://extensions`，开启"开发者模式"
+2. "加载已解压的扩展程序" → 选择 `extension/` 目录
+3. 在插件设置里确认 API 地址（默认 `http://127.0.0.1:8000`）
+4. 打开爱奇艺对应影片播放页，右下角出现"跟读教练"状态条
+
+播放到计划句子的时间点时自动暂停，弹出卡片显示英文（重点词高亮）、中文与重点词；点"开始跟读"朗读英文并说出中文意思，再点"停止并提交"即可看到发音与释义反馈，通过后自动继续播放。
+
+### 3. 查看学习记录
 
 ```bash
-curl -X POST http://127.0.0.1:8000/learning/speech \
-  -F "target_text=offer" \
-  -F "audio=@read.wav"
+curl http://127.0.0.1:8000/worker/status     # worker 队列与处理数
+cat data/events/$(date +%F).jsonl            # 逐条学习事件
 ```
 
-### API3：对错归因记录 `POST /users/{id}/learning/records`
-
-把本次学习的对错归因到重点词汇，逐词写复习日志并推进 SRS 调度；词表中不存在的词自动入库。
-
-```bash
-curl -X POST http://127.0.0.1:8000/users/1/learning/records \
-  -H "Content-Type: application/json" \
-  -d '{"source_line":"...","targets":[{"word":"offer","correct":true},{"word":"refuse","correct":false}]}'
-```
-
-## 其他接口
+## 主要接口
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | `/users` | 创建/获取用户（按 external_id 幂等） |
-| GET | `/words` | 词表浏览，按 rank（常见度）升序 |
-| GET | `/users/{id}/reviews/due` | 到期复习队列 |
-| GET | `/users/{id}/words` | 用户已跟踪单词及认识 flag |
-| GET | `/users/{id}/stats` | 学习统计 |
+| POST | `/plans/generate` | ReAct Agent 生成学习计划 |
+| GET | `/plans/match?title=` | 插件按片名匹配计划 |
+| GET | `/plans/{id}` | 计划详情与句子 |
+| POST | `/plans/{id}/start` | 开始会话，返回全部句子与进度 |
+| POST | `/sessions/{id}/attempt` | 上传跟读录音，评分并记录 |
+| POST | `/sessions/{id}/end` | 结束会话，汇总时长与得分 |
+| GET | `/worker/status` | worker 状态 |
+| POST | `/analysis/line` | 单句台词切词（API1） |
+| POST | `/learning/speech` | 语音评估 + 错误时 TTS 释义（API2） |
+| POST | `/users/{id}/learning/records` | 对错归因到重点词（API3） |
 
-## 记忆衰减与复习调度
+## 数据模型
 
-- 回忆概率：`R(t) = exp(-t / S)`，t 为距上次复习的秒数，S 为记忆稳定度。
-- **答对**：间隔按 SM-2 风格递增（1 天 → 3 天 → 旧间隔 × ease），ease 小幅上升；连续 5 次且间隔 ≥ 30 天标记为 mastered。
-- **答错**：重置为 10 分钟起的短间隔（连续答错退避，封顶 1 天），ease 下降，在复习队列中最高优先级。
-- 队列排序：不认识的 learning 词 → 逾期时长 → 累计错误次数 → 词频排名；从未复习的新词按 rank 自动入队。
+- `learning_plans` / `plan_items`：计划与句子（时间轴、中英、重点词、最好成绩、是否完成）
+- `study_sessions` / `study_events`：观看会话与每次跟读事件（分数、耗时、识别文本）
+- `words` / `user_word_states` / `review_logs`：词级 SRS 记忆调度
 
-## 方舟配置与边界
+## self-host worker
 
-- 使用**火山引擎方舟（Ark）**，OpenAI 兼容入口 `https://ark.cn-beijing.volces.com/api/v3`。
-- 语音评估走多模态 `input_audio`（base64 `data` + `format`），中文释义 TTS 走 `/audio/speech`；模型、音色均以方舟控制台已开通项为准，也支持接入点 ID（`ep-xxxx`）。
-- **不做本地降级**：API Key 缺失、超时或调用失败时返回 502 并携带错误信息。
-- 音频限制：单文件 ≤ 25MB、时长 ≤ 120 分钟。
+`app/worker/local_worker.py` 在本机启动单后台线程消费队列：结构化事件写 SQLite，同时追加 `data/events/YYYY-MM-DD.jsonl`，不依赖任何云服务。可用 `VOCAB_WORKER_ENABLED=false` 关闭。
 
-## 导入完整词表
+## 字幕合规
 
-CSV 表头：`word,phonetic,pos,meaning`，rank 按导入顺序自动分配，已存在的单词自动跳过。
-
-```bash
-python scripts/import_words.py path/to/wordlist.csv
-```
+只下载字幕文本（SRT），不含任何影片视频；来源为公开 API，仅用于个人语言学习，不重新分发。已入库的 `subtitles/zootopia_2016_bilingual.srt` 附来源说明。
 
 ## 测试
 

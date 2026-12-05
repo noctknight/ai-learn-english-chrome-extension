@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>AI 英语跟读教练 · 设置</title>
+  <style>
+    body { font: 14px/1.7 -apple-system, "PingFang SC", sans-serif; margin: 32px; color: #1f2937; }
+    h1 { font-size: 18px; }
+    label { display: block; margin: 16px 0 6px; font-weight: 600; }
+    input { width: 360px; padding: 8px 10px; border: 1px solid #d1d5db; border-radius: 8px; }
+    button { margin-top: 18px; padding: 9px 18px; border: none; border-radius: 8px;
+      background: #2563eb; color: #fff; cursor: pointer; }
+    .hint { color: #6b7280; font-size: 12px; margin-top: 10px; }
+    #result { margin-top: 14px; font-size: 13px; }
+  </style>
+</head>
+<body>
+  <h1>AI 英语跟读教练</h1>
+  <label for="apiBase">本地 API 地址</label>
+  <input id="apiBase" placeholder="http://127.0.0.1:8000" />
+  <div class="hint">先在本地运行 <code>python -m uvicorn app.main:app --port 8000</code>，再打开爱奇艺播放已生成计划的影片。</div>
+  <button id="save">保存</button>
+  <div id="result"></div>
+  <script src="options.js"></script>
+</body>
+</html>

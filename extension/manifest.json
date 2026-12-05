@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "AI 英语跟读教练",
+  "version": "0.1.0",
+  "description": "在爱奇艺看电影时自动暂停，显示要学的英文表达，跟读并用语音模型评分。",
+  "permissions": ["storage", "activeTab"],
+  "host_permissions": [
+    "*://*.iqiyi.com/*",
+    "http://127.0.0.1/*",
+    "http://localhost/*"
+  ],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_title": "AI 英语跟读教练" },
+  "options_page": "options.html",
+  "content_scripts": [
+    {
+      "matches": ["*://*.iqiyi.com/*"],
+      "js": ["content.js"],
+      "css": ["panel.css"],
+      "run_at": "document_idle"
+    }
+  ]
+}

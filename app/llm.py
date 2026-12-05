@@ -1,6 +1,7 @@
-"""方舟大模型能力：台词分析、语音评估、中文释义 TTS。
+"""方舟大模型能力：文本对话/工具调用、音频理解、中文释义 TTS。
 
-通过火山引擎方舟（Ark）OpenAI 兼容接口调用豆包模型。
+- 文本模型（deepseek-v4-1-flash）：台词分析、学习计划 ReAct 推理、主对话
+- 音频模型（doubao-seed-2-1-lite）：跟读录音转写与发音/翻译判断
 不做本地降级：缺少配置或调用失败时抛出 JudgeError，由路由层返回错误。
 """
 import base64
@@ -20,30 +21,57 @@ def _require_config() -> None:
         raise JudgeError("LLM 未配置：请在 .env 中设置 VOCAB_LLM_BASE_URL 与 VOCAB_LLM_API_KEY")
 
 
-def _chat_json(content: str | list, system_prompt: str) -> dict:
+def chat_messages(
+    messages: list[dict],
+    *,
+    model: str | None = None,
+    tools: list[dict] | None = None,
+    json_mode: bool = False,
+    temperature: float = 0.1,
+) -> dict:
+    """调用 Chat Completions，返回 assistant message（可能含 tool_calls）。"""
     _require_config()
-    headers = {"Authorization": f"Bearer {settings.llm_api_key}", "Content-Type": "application/json"}
-    payload = {
-        "model": settings.llm_model,
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": content},
-        ],
-        "temperature": 0.1,
-        "response_format": {"type": "json_object"},
+    payload: dict = {
+        "model": model or settings.chat_model,
+        "messages": messages,
+        "temperature": temperature,
     }
+    if tools:
+        payload["tools"] = tools
+        payload["tool_choice"] = "auto"
+    if json_mode:
+        payload["response_format"] = {"type": "json_object"}
+
     try:
         with httpx.Client(timeout=settings.llm_timeout_seconds) as client:
             resp = client.post(
-                settings.llm_base_url.rstrip("/") + "/chat/completions", headers=headers, json=payload
+                settings.llm_base_url.rstrip("/") + "/chat/completions",
+                headers={
+                    "Authorization": f"Bearer {settings.llm_api_key}",
+                    "Content-Type": "application/json",
+                },
+                json=payload,
             )
             resp.raise_for_status()
-            return json.loads(resp.json()["choices"][0]["message"]["content"])
+            return resp.json()["choices"][0]["message"]
     except (httpx.HTTPError, KeyError, json.JSONDecodeError) as exc:
         raise JudgeError(f"大模型调用失败：{exc}") from exc
 
 
-# ---------- API1：台词分析 ----------
+def chat_json(system_prompt: str, user_content: str | list[dict], *, model: str | None = None) -> dict:
+    message = chat_messages(
+        [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_content}],
+        model=model,
+        json_mode=True,
+    )
+    raw = message.get("content") or "{}"
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise JudgeError(f"大模型返回非 JSON：{raw[:200]}") from exc
+
+
+# ---------- 台词分析（文本模型） ----------
 
 _LINE_SYSTEM = (
     "你是英语教研专家，面向 5-10 岁儿童及成人学习者。给定一句英文电影台词，"
@@ -55,14 +83,11 @@ _LINE_SYSTEM = (
 
 
 def analyze_line(line: str) -> dict:
-    result = _chat_json(line or "", _LINE_SYSTEM)
-    return {
-        "words": result.get("words", []),
-        "sentences": result.get("sentences", []),
-    }
+    result = chat_json(_LINE_SYSTEM, line or "", model=settings.chat_model)
+    return {"words": result.get("words", []), "sentences": result.get("sentences", [])}
 
 
-# ---------- API2：单条语音双判断 ----------
+# ---------- 音频理解（音频模型） ----------
 
 _SPEECH_SYSTEM = (
     "你是一名面向英语学习者（含 5-10 岁儿童）的老师。用户的一条录音里包含两部分："
@@ -77,11 +102,14 @@ _SPEECH_SYSTEM = (
 
 def evaluate_speech(target_text: str, audio_bytes: bytes, audio_format: str) -> dict:
     audio_b64 = base64.b64encode(audio_bytes).decode("ascii")
-    content = [
-        {"type": "text", "text": f"目标英文：{target_text}\n请按约定 JSON 结构评估录音中的英文跟读与中文翻译。"},
-        {"type": "input_audio", "input_audio": {"data": audio_b64, "format": audio_format}},
-    ]
-    result = _chat_json(content, _SPEECH_SYSTEM)
+    result = chat_json(
+        _SPEECH_SYSTEM,
+        [
+            {"type": "text", "text": f"目标英文：{target_text}\n请按约定 JSON 结构评估录音中的英文跟读与中文翻译。"},
+            {"type": "input_audio", "input_audio": {"data": audio_b64, "format": audio_format}},
+        ],
+        model=settings.audio_model,
+    )
     try:
         p, m = result["pronunciation"], result["meaning"]
         return {
@@ -100,12 +128,10 @@ def evaluate_speech(target_text: str, audio_bytes: bytes, audio_format: str) -> 
         raise JudgeError(f"大模型返回结构不符合约定：{exc}") from exc
 
 
-# ---------- API2 附属：中文释义 TTS ----------
+# ---------- 中文释义 TTS ----------
 
 def synthesize_speech(text: str) -> bytes:
-    """把中文释义合成为语音，返回音频二进制。"""
     _require_config()
-    headers = {"Authorization": f"Bearer {settings.llm_api_key}", "Content-Type": "application/json"}
     payload = {
         "model": settings.tts_model,
         "input": text,
@@ -115,7 +141,12 @@ def synthesize_speech(text: str) -> bytes:
     try:
         with httpx.Client(timeout=settings.llm_timeout_seconds) as client:
             resp = client.post(
-                settings.llm_base_url.rstrip("/") + "/audio/speech", headers=headers, json=payload
+                settings.llm_base_url.rstrip("/") + "/audio/speech",
+                headers={
+                    "Authorization": f"Bearer {settings.llm_api_key}",
+                    "Content-Type": "application/json",
+                },
+                json=payload,
             )
             resp.raise_for_status()
             return resp.content

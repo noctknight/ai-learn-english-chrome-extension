@@ -1,0 +1,2 @@
+/* 页面级样式极简：卡片样式在 shadow DOM 内，这里只避免站点覆盖根节点 */
+#ai-english-coach-root { all: initial; }
