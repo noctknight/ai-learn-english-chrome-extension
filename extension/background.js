@@ -29,10 +29,14 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         return sendResponse({ ok: true, data: await apiFetch(`/plans/${msg.planId}/start`, { method: "POST" }) });
       }
       if (msg.type === "SUBMIT_ATTEMPT") {
+        // 消息通道是 JSON 序列化，Blob/ArrayBuffer 无法直接传递，content 侧转成 base64
+        const bin = atob(msg.audioBase64 || "");
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
         const form = new FormData();
         form.append("plan_item_id", String(msg.planItemId));
         form.append("study_ms", String(msg.studyMs || 0));
-        form.append("audio", msg.audio, "reading.wav");
+        form.append("audio", new Blob([bytes], { type: "audio/wav" }), "reading.wav");
         return sendResponse({ ok: true, data: await apiFetch(`/sessions/${msg.sessionId}/attempt`, { method: "POST", body: form }) });
       }
       if (msg.type === "END_SESSION") {

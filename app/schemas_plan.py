@@ -1,7 +1,8 @@
 """学习计划与会话的请求/响应模型。"""
+import json
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class PlanGenerateRequest(BaseModel):
@@ -26,6 +27,18 @@ class PlanItemOut(BaseModel):
     done: bool = False
 
     model_config = {"from_attributes": True}
+
+    @field_validator("focus_words", mode="before")
+    @classmethod
+    def parse_focus_words(cls, value):
+        """ORM 里 focus_words 是 JSON 字符串，这里统一解析成列表。"""
+        if isinstance(value, str):
+            try:
+                parsed = json.loads(value or "[]")
+            except json.JSONDecodeError:
+                return []
+            return parsed if isinstance(parsed, list) else []
+        return value
 
 
 class PlanOut(BaseModel):

@@ -137,6 +137,7 @@
   async function startRecording() {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     const ctx = new AudioContext();
+    if (ctx.state === "suspended") await ctx.resume();
     const source = ctx.createMediaStreamSource(stream);
     const proc = ctx.createScriptProcessor(4096, 1, 1);
     const chunks = [];
@@ -186,7 +187,29 @@
     return buffer;
   }
 
+  function toBase64(bytes) {
+    let bin = "";
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+    }
+    return btoa(bin);
+  }
+
   $("record").addEventListener("click", async () => {
+    try {
+      await handleRecordClick();
+    } catch (err) {
+      state.recording = false;
+      recorder = null;
+      $("record").disabled = false;
+      $("record").textContent = "重新跟读";
+      $("result").className = "result fail";
+      $("result").textContent = "出错：" + (err?.message || err);
+    }
+  });
+
+  async function handleRecordClick() {
     if (!state.recording) {
       await startRecording();
       state.recording = true;
@@ -205,13 +228,13 @@
     const item = state.activeItem;
     const studyMs = Math.round(performance.now() - startedAt);
 
-    const resp = await send({
-      type: "SUBMIT_ATTEMPT",
-      sessionId: state.sessionId,
-      planItemId: item.id,
-      studyMs,
-      audio: blob,
-    });
+      const resp = await send({
+        type: "SUBMIT_ATTEMPT",
+        sessionId: state.sessionId,
+        planItemId: item.id,
+        studyMs,
+        audioBase64: toBase64(new Uint8Array(await blob.arrayBuffer())),
+      });
 
     $("record").disabled = false;
     $("record").textContent = "重新跟读";
@@ -229,7 +252,7 @@
       item.done = true;
       setTimeout(() => { hideCard(); resumeVideo(); }, 1600);
     }
-  });
+  }
 
   $("replay").addEventListener("click", () => {
     const v = findVideo();
