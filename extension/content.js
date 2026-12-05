@@ -145,11 +145,11 @@
       .shell.armed { visibility: visible; }
       .shell::before { content: ""; position: absolute; inset: 0 0 auto; height: 160px; pointer-events: none;
         background: radial-gradient(120% 100% at 18% 0%, rgba(78,150,255,.20), rgba(10,18,34,0) 70%); }
-      .orbWrap { flex: none; width: 70px; display: flex; flex-direction: column; align-items: center; gap: 1px; }
-      .orb { width: 62px; height: 62px; display: block; }
-      .orbText { font-size: 9.5px; letter-spacing: .16em; color: #6d86ab; white-space: nowrap; }
-      .shell.compact .orbWrap { width: 50px; }
-      .shell.compact .orb { width: 44px; height: 44px; }
+      .orbRow { display: flex; flex-direction: column; align-items: center; gap: 2px;
+        margin: -4px 0 2px; pointer-events: none; }
+      .orb { width: 104px; height: 104px; display: block; }
+      .orbText { font-size: 10px; letter-spacing: .18em; color: #6d86ab; white-space: nowrap; }
+      .shell.compact .orb { width: 78px; height: 78px; }
       .shell.compact .orbText { display: none; }
       .shell.compact { padding: 12px 14px 10px; gap: 8px; border-radius: 14px; }
       .shell.compact .en { font-size: 21px; margin: 6px 0; }
@@ -243,11 +243,11 @@
       .list .empty { color: #5f7393; font-size: 12px; background: none; padding: 2px; }
     </style>
     <div class="shell" id="shell">
+      <div class="orbRow">
+        <canvas class="orb" id="orb"></canvas>
+        <div class="orbText" id="orbText">等待</div>
+      </div>
       <div class="head">
-        <div class="orbWrap">
-          <canvas class="orb" id="orb"></canvas>
-          <div class="orbText" id="orbText">等待</div>
-        </div>
         <div class="meta">
           <div class="title" id="title">跟读教练</div>
           <div class="sub" id="sub">正在读取你的学习记录…</div>
@@ -306,10 +306,12 @@
     const cv = $("orb");
     const g = cv.getContext("2d");
     const DPR = Math.min(2, window.devicePixelRatio || 1);
-    const S = 62;
-    cv.width = S * DPR;
-    cv.height = S * DPR;
-    g.scale(DPR, DPR);
+    const S = 62;                       // 绘图坐标系
+    const SHOW = 104;                   // 实际显示边长（CSS 同值）
+    const K = SHOW / S;
+    cv.width = S * K * DPR;
+    cv.height = S * K * DPR;
+    g.scale(DPR * K, DPR * K);
     const C = S / 2;
     const N = 96;
     const parts = [];
@@ -866,7 +868,6 @@
     state.activeItem = null;
     state.running = false;
     $("card").classList.add("hidden");
-    $("idle").classList.remove("hidden");
     renderNext();
     syncBubble();
   }
@@ -1466,17 +1467,11 @@
     // 每秒刷新一次“下一句还有多久”，同时把状态挂到 DOM 上方便排查
     if (!state.lastHint || Date.now() - state.lastHint > 500) {
       state.lastHint = Date.now();
-      const off = state.offsetMs || 0;
       const next = state.items.find((i) => !i.done && !state.triggered.has(i.id));
-      if (!next) {
+      // 播放中不再显示“下一句还有多久”，只留光球；整部都学完了才提示一句
+      if (!next && !state.activeItem) {
+        $("idle").classList.remove("hidden");
         $("idle").textContent = "这部片的句子都学过了";
-      } else {
-        // 一律倒计时到句首：到那一秒就暂停，开始学这一句
-        const startAt = next.start_ms + off;
-        const left = Math.max(0, Math.ceil((startAt - t) / 1000));
-        $("idle").textContent = left > 0
-          ? `下一句 ${fmt(startAt)} · 还有 ${left} 秒开始`
-          : `下一句 ${fmt(startAt)} · 马上开始`;
       }
       host.dataset.debug = JSON.stringify({
         t: Math.round(t / 1000), prev: Math.round(prev / 1000), jumped,
@@ -1535,6 +1530,7 @@
   async function init(overrideTitle) {
     layout();
     const override = (overrideTitle && String(overrideTitle).trim()) || "";
+    $("idle").classList.remove("hidden");
     if (!override) {
       $("sub").textContent = "正在读取片名…";
       $("idle").textContent = "等画面出来再开始";
@@ -1632,6 +1628,7 @@
     state.sessionId = s.data.session_id;
     state.items = s.data.items;
     if (!state.plan) state.plan = { title: s.data.title };
+    $("idle").classList.add("hidden");          // 正常播放时只留光球，不再显示倒计时
     renderHeader();
     renderNext();
 
