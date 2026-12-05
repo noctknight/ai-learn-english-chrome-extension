@@ -224,6 +224,7 @@ UPDATE plan_items SET attempts=0, best_score=0, done=0; UPDATE learning_plans SE
 | 文档 | 内容 |
 |---|---|
 | [docs/install.md](docs/install.md) | 安装与使用：前置条件、方舟 Key、macOS / Windows 分步、日常流程、验证清单 |
+| [docs/roadmap.md](docs/roadmap.md) | 路线图与 TODO：多站点、记忆曲线排课、工程债、验收标准 |
 | [docs/architecture.md](docs/architecture.md) | 组件、数据流、一次学习循环的时序、Agent 分层 |
 | [docs/api.md](docs/api.md) | 接口清单、请求响应、错误与降级 |
 | [docs/extension.md](docs/extension.md) | 插件注入、暂停时机、录音 VAD、光球、片名识别、字幕校准 |
@@ -242,11 +243,14 @@ UPDATE plan_items SET attempts=0, best_score=0, done=0; UPDATE learning_plans SE
 
 ## 路线图
 
-- [ ] 支持更多站点（腾讯视频、B 站、YouTube）的通用播放器适配
-- [ ] 学习报告导出（CSV / 周报）
-- [ ] 离线模式：预生成计划与释义，断网也能学
-- [ ] 家长端：多孩子档案与进度对比
-- [ ] 打包成可双击启动的桌面壳
+四个里程碑，详细任务与验收标准见 **[docs/roadmap.md](docs/roadmap.md)**：
+
+| 里程碑 | 内容 |
+|---|---|
+| M1 多站点 | 抽播放器适配器，支持腾讯视频 / B 站 / YouTube；DRM 平台明确不做 |
+| M2 记忆曲线 | FSRS 管句子与单词复习，`/plans/next` 按 70/30 混入复习句，跨影片复用同一句 |
+| M3 体验与工程债 | 家长周报、多孩子档案、离线模式；合并重复计划、拆 `content.js`、字幕不入库 |
+| M4 分发 | GitHub Actions、Release 包、落地页 |
 
 ## 贡献
 

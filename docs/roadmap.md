@@ -1,0 +1,167 @@
+# 路线图与 TODO
+
+这份文档是排期依据，不是愿望清单：每条标了优先级、依赖和验收标准，能直接拆成 Issue。
+
+排序原则：**先把「对」做稳，再把「广」做大，最后把「深」做透。**
+
+| 优先级 | 含义 |
+|---|---|
+| P0 | 影响当前唯一站点（爱奇艺）的正确性，或阻塞其他工作 |
+| P1 | 用户明确要的能力（多站点、记忆曲线） |
+| P2 | 体验与工程债，不阻塞主线 |
+
+---
+
+## M1 · 多站点支持（P1）
+
+现在 `extension/manifest.json` 只声明 `*://*.iqiyi.com/*`，`content.js` 里也硬编码了爱奇艺的标题结构。要支持更多站点，核心不是「再写一个 content script」，而是把**播放器差异**收口。
+
+### 设计
+
+新增 `extension/adapters/`，每个站点一个适配器，统一接口：
+
+```js
+{
+  id: "iqiyi",
+  matches: ["*://*.iqiyi.com/*"],
+  findVideo(),            // 主 <video>（排除广告、预览）
+  isReady(v),             // 画面真的出帧
+  titleCandidates(),      // 片名候选（含站点名过滤）
+  inPlayerUi(el),         // 判断某元素是不是播放器控件层（布局用）
+  subtitleRoot(),         // 字幕容器，null 表示不支持自动校准
+}
+```
+
+`content.js` 只依赖这个接口，站点判断在启动时选一次；没有适配器就降级成「通用 HTML5 播放器」模式（简单 `document.querySelector('video')` + `document.title`）。
+
+### 任务
+
+- [ ] 抽 `adapters/iqiyi.js`，把现有逻辑搬过去（纯重构，e2e 断言不变）
+- [ ] `adapters/generic.js`：任意站点可暂停、可跟读，只是片名要手输
+- [ ] `adapters/tencent.js`（`v.qq.com`）：标题在 `.video_title`、播放器是自绘控件
+- [ ] `adapters/bilibili.js`（`bilibili.com/bangumi/play/`）：CC 字幕直接来自接口，可拿整段时间轴
+- [ ] `adapters/youtube.js`：`player.getCurrentTime()`，字幕从 `captionTracks` 拉
+- [ ] 全屏 / 画中画 / 倍速下的时间轴一致性（`playbackRate` 影响 `currentTime` 增速，但 `currentTime` 本身仍是媒体时间，确认无需换算）
+- [ ] 每个适配器配一个 Playwright 假页面，e2e 参数化
+- [ ] 文档：`docs/extension.md` 增加「新增站点」小节 + PR 模板勾选项
+
+### 验收
+
+- 每个站点：到点暂停误差 ≤ 0.5s；面板不遮挡控件；片名识别正确率 ≥ 90%（人工抽 10 个播放页）。
+- 不支持 DRM（Netflix / Disney+）——明确不做，写进 README 已知限制。
+
+### 风险
+
+- 站点改版会让选择器失效：适配器要「失败即降级」，不能整页报错。
+- B 站 / YouTube 的字幕时间轴与视频严格对齐，反而可以省掉自动校准。
+
+---
+
+## M2 · 记忆曲线驱动排课（P1）
+
+现状：`plan_items.done` 只是布尔值，学完就再也不出现；`user_word_states`（SRS）建好了但**没接进电影流程**。结果就是「学过就忘」，且计划只按时间轴均匀铺，不按遗忘风险。
+
+### 目标
+
+用间隔重复（FSRS 或 SM-2）管理**句子**和**单词**两条复习队列，让 `GET /plans/next` 在新建计划时按比例插入复习内容。
+
+### 设计
+
+1. **新增 `sentence_reviews` 表**
+
+```sql
+CREATE TABLE sentence_reviews (
+  id INTEGER PRIMARY KEY,
+  plan_item_id INTEGER REFERENCES plan_items(id),
+  english TEXT,            -- 句子指纹，跨影片复用（同一句出现在别的片里也能复习）
+  stability REAL,          -- FSRS 记忆稳定度
+  difficulty REAL,         -- FSRS 难度
+  reps INTEGER,            -- 成功复习次数
+  lapses INTEGER,          -- 遗忘次数
+  last_score INTEGER,
+  due_at DATETIME,
+  updated_at DATETIME
+);
+```
+
+2. **评分回写**：`POST /sessions/{id}/attempt` 成功后，按分数更新 S/D（FSRS 的 `review()`），失败则 `lapses += 1`、`due_at` 提前。
+3. **排课混合**：`/plans/next` 生成计划时：
+
+```json
+{"mix": {"review": 0.3, "new": 0.7}, "max_review": 10}
+```
+
+- 先取 `due_at <= now` 的句子按「遗忘风险」排序；
+- 复习句若属于别的影片，仍插进当前计划（字幕时间轴按当前片重新匹配；匹配不到就降级为「纯朗读复习」，不占时间轴）；
+- 新句按画像的词长区间与间隔挑。
+
+4. **词级联动**：句子里 `focus_words` 若在 `user_word_states` 里 due，单词环节优先练它们。
+5. **可解释**：面板上标「复习」徽标，让孩子知道为什么这句又出现了。
+
+### 任务
+
+- [ ] `app/learning/srs.py`：FSRS 参数与 `review(state, score) -> state`（纯函数，先单测）
+- [ ] 表 + 迁移（`ensure_sqlite_columns` 不够，需要建表语句）
+- [ ] attempt 成功后写回；`done` 不再等价于「不再出现」
+- [ ] `/plans/next` 支持 `mix` 参数，默认 0.3
+- [ ] 跨影片句子匹配：按 `english` 归一化（小写、去标点）查当前片字幕 cue
+- [ ] 面板「复习」徽标 + 语音提示「这句我们之前学过，还记得吗」
+- [ ] 统计：`/learning/profile` 增加「待复习句数、平均稳定度」
+
+### 验收
+
+- 同一句在学完后第 1 天、第 3 天、第 7 天各出现一次（可用时间旅行单测：`freeze_time` 连续推进）。
+- 分数越低的句子 `due_at` 越近；连续三次 90+ 的句子间隔 ≥ 21 天。
+- 复习句占比可配置，默认 30%，且不超过计划总句数的一半。
+
+### 待定
+
+- FSRS 需要全局参数拟合，冷启动阶段用默认参数 + 按分数线性调 `stability`；等积累 ≥ 200 次复习再考虑拟合。
+- 句子级和单词级是否共用一套调度器（建议分开，粒度不同）。
+
+---
+
+## M3 · 体验与工程债（P2）
+
+### 体验
+
+- [ ] 家长报告：周报（学了几句、均分、最常错的词），导出 Markdown / CSV
+- [ ] 多孩子档案：`users` 表已支持，插件加选择器
+- [ ] 离线模式：预生成 `sentence_briefs` + 预合成中文语音文件，断网也能跟读（评分仍需要网）
+- [ ] 全屏播放时面板改为浮层，不挤压画面
+- [ ] 倍速播放（1.25x / 1.5x）下暂停点与回放点的容差验证
+
+### 工程债
+
+- [ ] 数据迁移：库里 5 个同名 `Zootopia` 计划合并成一个（保留句数最多的，其余归档）
+- [ ] 早期 API（`/analysis/line`、`/learning/speech`、`/users/*`）标注 `deprecated=True`，下一个大版本移除
+- [ ] `scripts/e2e_extension.py` 的 Playwright 依赖写进 `requirements-dev.txt`，不再依赖 `/tmp/pwenv`
+- [ ] 字幕不入库：改为运行时下载 + 本地缓存，仓库只留一份极小的测试 cue
+- [ ] 会话自愈补并发测试（同一 `plan_item_id` 两个请求同时到达）
+- [ ] `content.js` 已 1700+ 行，拆成 `ui.js` / `flow.js` / `audio.js` / `adapters/`（无打包步骤，用 `importScripts` 或按顺序注入）
+
+---
+
+## M4 · 分发（P2）
+
+- [ ] GitHub Actions：`pytest` + `node --check` + 无头 e2e（用假音频），PR 必过
+- [ ] Release 产物：插件 zip（带版本号）+ `setup` 脚本，附 checksum
+- [ ] 落地页（GitHub Pages）：一段 30 秒演示 + 三步安装
+- [ ] 版本策略：插件 `manifest.version` 与后端 `FastAPI(version)` 在 CHANGELOG 对齐
+
+---
+
+## 明确不做
+
+- DRM 平台（Netflix / Disney+ / 爱奇艺 VIP 加密流）——技术上绕不过，也不该绕。
+- 云端账号与同步——local-first 是设计前提。
+- 内置影片或整片字幕分发——版权。
+- 通用「口语陪练」聊天——产品定位是「看电影这一件事做好」。
+
+---
+
+## 怎么用这份文档
+
+- 一行任务 = 一个 Issue，标题直接用任务文本，正文补验收标准。
+- 开工前把对应任务标成 `in progress` 并在这里加 `[x]` 只在**合并后**勾。
+- 优先级变动就改这张表，不另开文档。

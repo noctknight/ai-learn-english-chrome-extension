@@ -9,9 +9,10 @@
 - 新增一键准备脚本 `scripts/setup.sh` / `setup.ps1`、`scripts/dev.ps1`。
 
 ### 计划中
-- 更多站点的播放器适配（腾讯视频、B 站、YouTube）
-- 学习报告导出（CSV / 周报）
-- 离线模式：预生成计划与释义
+- M1 多站点：播放器适配器（腾讯视频 / B 站 / YouTube），见 `docs/roadmap.md`
+- M2 记忆曲线：FSRS 句子复习队列，`/plans/next` 按 70/30 混入复习
+- M3 家长周报、多孩子档案、离线模式
+- M4 GitHub Actions 与 Release 打包
 
 ## [0.3.0] - 2026-12-05
 
