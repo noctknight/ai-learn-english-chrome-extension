@@ -19,6 +19,7 @@
     cycleToken: 0,
     running: false,
     briefs: {},
+    lastT: null,
   };
 
   const send = (msg) => new Promise((resolve) => chrome.runtime.sendMessage(msg, resolve));
@@ -33,11 +34,25 @@
     return raw.split(/[-_|]/)[0].replace(/在线观看|高清|完整版/g, "").trim();
   }
 
+  // 页面上可能同时存在多个 video（广告层、预加载层），选真正在放的那个
   function findVideo() {
-    if (state.video && document.contains(state.video)) return state.video;
-    const v = document.querySelector("video");
-    state.video = v || null;
-    return state.video;
+    const list = Array.from(document.querySelectorAll("video"));
+    if (!list.length) {
+      state.video = null;
+      return null;
+    }
+    const visible = (v) => {
+      const r = v.getBoundingClientRect();
+      return r.width > 100 && r.height > 60;
+    };
+    if (state.video && list.includes(state.video) && visible(state.video)) return state.video;
+    const pick =
+      list.find((v) => !v.paused && v.readyState >= 2 && visible(v)) ||
+      list.find((v) => visible(v) && v.currentTime > 0) ||
+      list.find(visible) ||
+      list[0];
+    state.video = pick;
+    return pick;
   }
 
   const fmt = (ms) => {
@@ -684,13 +699,33 @@
   // ---------- 时间轴触发 ----------
   function tick() {
     const v = findVideo();
-    if (!v || !state.enabled || !state.items.length || state.activeItem) return;
+    if (!v) return;
+    if (!state.enabled || !state.items.length || state.activeItem) {
+      state.lastT = v.currentTime * 1000;
+      return;
+    }
     const t = v.currentTime * 1000;
+    const prev = state.lastT == null ? t : state.lastT;
+    state.lastT = t;
+    const jumped = Math.abs(t - prev) > 2000;   // 拖动进度条，不当作“跨过句尾”
+
+    // 每秒刷新一次“下一句还有多久”，让状态可见（也方便确认计时确实在跑）
+    if (!state.lastHint || Date.now() - state.lastHint > 1000) {
+      state.lastHint = Date.now();
+      const next = state.items.find((i) => !i.done && !state.triggered.has(i.id));
+      $("idle").textContent = next
+        ? `下一句 ${fmt(next.start_ms)} · 还剩 ${Math.max(0, Math.round(((next.end_ms || next.start_ms) - t) / 1000))} 秒`
+        : "这部片的句子都学过了";
+    }
+
     for (const item of state.items) {
       if (item.done || state.triggered.has(item.id)) continue;
       // 音画同步：等这句原声台词播完再暂停，避免在句首就打断
       const end = item.end_ms && item.end_ms > item.start_ms ? item.end_ms : item.start_ms + 1200;
-      if (t >= end && t <= end + 1500) {
+      // 正常播放用跨点判断（tick 被节流也不会漏），同时保留一个窄窗口兜底
+      const crossed = !jumped && prev < end && t >= end && t - end <= 5000;
+      const inside = !jumped && t >= end && t <= end + 1500;
+      if (crossed || inside) {
         state.triggered.add(item.id);
         state.activeItem = item;
         v.pause();
@@ -780,6 +815,26 @@
       $("todayStat").textContent = `今日 ${t.data.count} 句 · 均分 ${t.data.avg_score}`;
     }
   }
+
+  // 真实页面排查用：控制台执行 __coachDebug()
+  window.__coachDebug = () => {
+    const v = findVideo();
+    const r = v ? v.getBoundingClientRect() : null;
+    return {
+      videos: document.querySelectorAll("video").length,
+      video: v && {
+        t: +v.currentTime.toFixed(2), paused: v.paused, ready: v.readyState,
+        natural: [v.videoWidth, v.videoHeight], box: r && [Math.round(r.width), Math.round(r.height)],
+      },
+      enabled: state.enabled,
+      items: state.items.length,
+      first: state.items[0] && { id: state.items[0].id, start: state.items[0].start_ms, end: state.items[0].end_ms, done: state.items[0].done },
+      activeItem: state.activeItem && state.activeItem.id,
+      lastT: state.lastT && Math.round(state.lastT),
+      triggered: [...state.triggered],
+      sessionId: state.sessionId,
+    };
+  };
 
   // 先不显示，等视频真正出画面（拿到画面大小）再一步到位展示
   function armWhenReady() {
