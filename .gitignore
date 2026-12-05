@@ -24,3 +24,6 @@ subtitles/*.srt
 
 # 系统文件
 .DS_Store
+
+# 开发截图（正式的放 docs/images/）
+data/*.png
