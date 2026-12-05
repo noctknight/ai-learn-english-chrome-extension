@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # 一键准备开发环境：检查 Python、建虚拟环境、装依赖、生成 .env
 #
-#   ./scripts/setup.sh              完整准备（幂等，可重复跑）
-#   ./scripts/setup.sh --no-install 只建 venv 和 .env，不装依赖
+#   ./scripts/setup.sh                     完整准备（幂等，可重复跑）
+#   ./scripts/setup.sh --no-install        只建 venv 和 .env，不装依赖
+#   ./scripts/setup.sh --with-agent        顺带创建教学教练 Agent（MA）
+#   ./scripts/setup.sh --with-subtitle-agent  顺带创建字幕侦察 Agent（MA）
+#   ./scripts/setup.sh --with-agents       两个 Agent 都创建
 #   PYTHON=python3.12 ./scripts/setup.sh
 #
 # 准备完用 ./scripts/dev.sh 启动。
@@ -11,10 +14,15 @@ cd "$(dirname "$0")/.."
 
 PYTHON="${PYTHON:-python3.12}"
 DO_INSTALL=1
+WITH_COACH=0
+WITH_SUBTITLE=0
 for arg in "$@"; do
   case "$arg" in
     --no-install) DO_INSTALL=0 ;;
-    -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
+    --with-agent) WITH_COACH=1 ;;
+    --with-subtitle-agent) WITH_SUBTITLE=1 ;;
+    --with-agents) WITH_COACH=1; WITH_SUBTITLE=1 ;;
+    -h|--help) sed -n '2,11p' "$0"; exit 0 ;;
     *) echo "未知参数：$arg（试试 --help）" >&2; exit 2 ;;
   esac
 done
@@ -84,6 +92,16 @@ fi
 
 # 6. 数据目录
 mkdir -p data/events subtitles
+
+# 7. 可选的 Managed Agents（读 .env 里的 Key，失败不阻断安装）
+if [ "$WITH_COACH" = "1" ]; then
+  say "创建教学教练 Agent（MA）"
+  ./.venv/bin/python scripts/create_agent.py || warn "教练 Agent 创建失败，可稍后手动重试"
+fi
+if [ "$WITH_SUBTITLE" = "1" ]; then
+  say "创建字幕侦察 Agent（MA）"
+  ./.venv/bin/python scripts/create_subtitle_agent.py || warn "字幕 Agent 创建失败，可稍后手动重试"
+fi
 
 cat <<'EOF'
 

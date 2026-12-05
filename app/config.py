@@ -27,6 +27,13 @@ class Settings(BaseSettings):
     # MA 会话一轮的超时（含沙箱冷启动）
     agent_timeout_seconds: float = 45.0
 
+    # 字幕检索 Agent：主字幕源找不到可用 SRT 时，让它去公开字幕站点找候选直链
+    subtitle_agent_id: str = ""
+    subtitle_agent_env_id: str = ""
+    # 这个 agent 要在网上真的翻字幕站，比教练 agent 慢，给足 150s；
+    # 只在主字幕源失败时才会走到这里，属于一次性兜底。
+    subtitle_agent_timeout_seconds: float = 210.0
+
     llm_timeout_seconds: float = 60.0
     llm_enabled: bool = False
 

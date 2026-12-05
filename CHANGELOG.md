@@ -4,9 +4,20 @@
 
 ## [Unreleased]
 
+### 新增
+- 字幕侦察 Agent（`subtitle-scout`）：主字幕源拿不到中英对照时，由方舟 Managed Agents 去公开字幕站找候选直链，后端自己下载校验；候选缓存 7 天。
+- 字幕下载支持 `.zip` / `.srt.gz`（只取压缩包里最大的 `.srt`），中文 SRT 兼容 GBK。
+- 中英分轨自动合并：只有中文轨和英文轨时按时间轴双指针对齐，写成 `<片名>_merged.srt`。
+- `scripts/create_subtitle_agent.py`；`setup.sh` / `setup.ps1` 增加 `--with-agent` / `--with-subtitle-agent` / `--with-agents`（PS：`-WithAgent` 等）。
+
+### 变更
+- `_looks_bilingual` 收紧为「中英两侧都要有足够行数」，英文单轨或中文单轨不再算中英对照。
+- MA 建会话支持指定 agent / 环境，不再写死教练 agent。
+
 ### 文档
 - 新增 `docs/install.md`：前置条件、方舟 API Key、macOS / Windows 分步安装、日常使用、验证清单。
 - 新增一键准备脚本 `scripts/setup.sh` / `setup.ps1`、`scripts/dev.ps1`。
+- 配置与架构文档补齐两个 agent 的分工与字幕兜底数据流。
 
 ### 计划中
 - M1 多站点：播放器适配器（腾讯视频 / B 站 / YouTube），见 `docs/roadmap.md`

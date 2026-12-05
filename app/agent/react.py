@@ -227,8 +227,10 @@ def _tool_search_movie(state: PlanAgentState, args: dict) -> dict:
 
 
 def _tool_load_subtitles(state: PlanAgentState, args: dict) -> dict:
+    movie_name = (state.movie or {}).get("name") if isinstance(state.movie, dict) else ""
     path, timeline = sub.fetch_timeline(
-        int(args["tmdb_id"]), args.get("kind", "movie"), title_hint=str(args["tmdb_id"])
+        int(args["tmdb_id"]), args.get("kind", "movie"),
+        title_hint=str(args["tmdb_id"]), movie=movie_name or "",
     )
     state.timeline = timeline
     state.subtitle_path = str(path)

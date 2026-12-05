@@ -15,6 +15,7 @@
 | FastAPI 服务 | `app/` | 计划、会话、评分、画像、字幕、worker |
 | ReAct 规划 Agent | `app/agent/react.py` | 搜片 → 下字幕 → 分桶选句 → 重点词 |
 | 教学决策 Agent | `app/agent/ma.py` + `coach.py` | 方舟 Managed Agents，决定补词/重来/过关 |
+| 字幕侦察 Agent | `app/subtitles/scout.py` | 主字幕源没有中英对照时，去公开字幕站找候选直链 |
 | 音频评分 | `app/llm.py` + `app/learning/validity.py` | 转写、完整性与有效性判断、分项打分 |
 | 本地 worker | `app/worker/local_worker.py` | 学习事件异步落盘 `data/events/*.jsonl` |
 | 存储 | `data/vocab.db` | SQLite，见 [data-model.md](data-model.md) |
@@ -35,6 +36,21 @@ POST /plans/generate
 ```
 
 选句约束：单句长度在画像的词长区间内、同一桶内不重复、尽量挑有实义词的句子。`enrich=true` 时同步生成重点词，否则首次学习时再补。
+
+#### 字幕兜底：主源拿不到中英对照时
+
+```
+fetch_timeline(tmdb_id, movie)
+  ├─ 主源 list_subtitles → pick → download
+  │    └─ _looks_bilingual? 是 → 直接用
+  └─ 否 → scout.find_candidates(movie, year, tmdb_id)     # MA subtitle-scout，结果缓存 7 天
+       ├─ agent 只回候选直链（http/https，拒内网/磁力/网盘），后端自己下载校验
+       ├─ 下载：.srt / .srt.gz / .zip（取包里最大的 .srt，整体上限 8MB）
+       ├─ 单个文件就是中英对照 → 用它
+       └─ 只有中文或只有英文 → merge_cues() 按时间轴双指针合并 → 写 <片名>_merged.srt
+```
+
+两个约束值得留意：agent 不传文件、只传 URL，避免信任远程内容；合并时匹配率低于 50% 就当版本不同直接放弃，宁可报错也不给错行。首次兜底要真翻站点，通常 30–90 秒，最坏会吃满 agent 超时（默认 210 秒）；候选缓存 7 天，命中后是毫秒级。
 
 ### 2. 打开影片（每次）
 

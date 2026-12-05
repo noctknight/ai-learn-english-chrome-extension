@@ -58,8 +58,13 @@ def ensure_environment() -> str:
         return env_id
 
 
-def create_session(title: str = "movie-english") -> str:
-    payload = {"agent": {"id": settings.agent_id}, "environment_id": ensure_environment(), "title": title}
+def create_session(title: str = "movie-english", agent_id: str | None = None,
+                   env_id: str | None = None) -> str:
+    payload = {
+        "agent": {"id": agent_id or settings.agent_id},
+        "environment_id": env_id or ensure_environment(),
+        "title": title,
+    }
     with httpx.Client(timeout=90) as client:
         resp = client.post(_base() + "/sessions", headers=_headers(), json=payload)
     if resp.status_code >= 400:

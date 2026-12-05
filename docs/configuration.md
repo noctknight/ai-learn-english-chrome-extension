@@ -20,6 +20,9 @@ cp .env.example .env
 | `VOCAB_AGENT_ID` | 空 | Managed Agents 教练 agent id；留空则跳过 MA 决策 |
 | `VOCAB_AGENT_ENV_ID` | 空 | MA 会话必需的环境 id（云沙箱） |
 | `VOCAB_AGENT_TIMEOUT_SECONDS` | `45` | 单轮 MA 超时（含沙箱冷启动） |
+| `VOCAB_SUBTITLE_AGENT_ID` | 空 | 字幕侦察 Agent id；留空则不启用字幕兜底 |
+| `VOCAB_SUBTITLE_AGENT_ENV_ID` | 空 | 字幕侦察 Agent 的云沙箱，通常复用教练 agent 的环境 |
+| `VOCAB_SUBTITLE_AGENT_TIMEOUT_SECONDS` | `210` | 字幕侦察单轮超时：它要真的翻网站，比教练慢 |
 | `VOCAB_PASS_SCORE` | `70` | 通过线（0–100） |
 | `VOCAB_SUBTITLE_API_BASE` | `https://api.thesubtitledb.org` | 字幕公开 API |
 | `VOCAB_SUBTITLE_DIR` | `./subtitles` | 字幕缓存目录 |
@@ -37,12 +40,23 @@ cp .env.example .env
 
 ## Managed Agents（可选）
 
+项目用两个 MA agent，都跑在方舟的云沙箱里：
+
+| Agent | 脚本 | 干什么 |
+|---|---|---|
+| `movie-english-coach` | `scripts/create_agent.py` | 跟读评分后决定「补词 / 再来一遍 / 过关」，并给一句鼓励 |
+| `subtitle-scout` | `scripts/create_subtitle_agent.py` | 主字幕源没有中英对照时，去公开字幕站找候选直链 |
+
 ```bash
-./.venv/bin/python scripts/create_agent.py          # 创建 agent + 云沙箱，写回 .env
-./.venv/bin/python scripts/create_agent.py --show   # 查看当前 agent / env
+./.venv/bin/python scripts/create_agent.py            # 教练 agent（幂等，已存在就跳过）
+./.venv/bin/python scripts/create_subtitle_agent.py   # 字幕侦察 agent
+./scripts/setup.sh --with-agents                      # 装环境时顺手把两个 agent 都建好
+./.venv/bin/python scripts/create_agent.py --show     # 查看当前 agent / env
 ```
 
-创建后重启后端让新 `VOCAB_AGENT_ID` 生效。留空也能用：直接走纯音频打分，只是少了「补词/重来/过关」的教学决策。
+创建后重启后端让新的 `VOCAB_*AGENT_ID` 生效。两个都留空也能用：教练缺席时退回纯音频打分，字幕侦察缺席时只用主字幕源。
+
+字幕侦察 agent 的 system prompt 就在 `app/subtitles/scout.py` 里，改完用 `--force` 重建，或者直接调 `POST /agents/{id}`（带 `version`）升版本。
 
 ## 后端常驻（macOS launchd）
 

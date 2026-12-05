@@ -6,7 +6,10 @@
 # 准备完用 .\scripts\dev.ps1 启动。
 param(
     [switch]$NoInstall,
-    [string]$Python = ""
+    [string]$Python = "",
+    [switch]$WithAgent,
+    [switch]$WithSubtitleAgent,
+    [switch]$WithAgents
 )
 
 $ErrorActionPreference = "Stop"
@@ -91,6 +94,18 @@ if (-not $key -or $key -match "替换成") {
 # 6. 数据目录
 New-Item -ItemType Directory -Force -Path "data\events" | Out-Null
 New-Item -ItemType Directory -Force -Path "subtitles" | Out-Null
+
+# 7. 可选的 Managed Agents（读 .env 里的 Key，失败不阻断安装）
+if ($WithAgent -or $WithAgents) {
+    Say "创建教学教练 Agent（MA）"
+    & $venvPy "scripts\create_agent.py"
+    if ($LASTEXITCODE -ne 0) { Warn "教练 Agent 创建失败，可稍后手动重试" }
+}
+if ($WithSubtitleAgent -or $WithAgents) {
+    Say "创建字幕侦察 Agent（MA）"
+    & $venvPy "scripts\create_subtitle_agent.py"
+    if ($LASTEXITCODE -ne 0) { Warn "字幕 Agent 创建失败，可稍后手动重试" }
+}
 
 Write-Host ""
 Write-Host "准备完成。下一步：" -ForegroundColor Green

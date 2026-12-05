@@ -66,6 +66,7 @@ VOCAB_LLM_API_KEY=你的key
 
 > 想换模型就改 `VOCAB_CHAT_MODEL` / `VOCAB_AUDIO_MODEL`，任何方舟上可用的模型 id 都行；音频模型必须支持音频输入（`input_audio`）。
 > 可选：跑 `./.venv/bin/python scripts/create_agent.py` 创建 Managed Agents 教练（多轮教学决策），不创建也能用，只是决策退化为纯音频打分。
+> 可选：跑 `./.venv/bin/python scripts/create_subtitle_agent.py` 创建字幕侦察 agent（主字幕源没有中英对照时去公开字幕站找），不创建也能用主字幕源。
 
 ## 4. macOS 分步安装
 
@@ -98,6 +99,23 @@ cd ai-learn-english-chrome-extension
 它做五件事：找 Python 3.12 → 建 `.venv` → `pip install -r requirements.txt` → 从 `.env.example` 生成 `.env` → 检查 API Key（缺了就提示你粘）。看到「准备完成」即可。
 
 只建环境不装依赖：`./scripts/setup.sh --no-install`。
+
+### 4.3.1 顺手把两个 agent 建好（可选）
+
+`.env` 里已经有 API Key 的话，加上开关就能在准备环境时一起在方舟上注册 agent：
+
+```bash
+./scripts/setup.sh --with-agents          # 教练 + 字幕侦察，两个都建
+./scripts/setup.sh --with-agent           # 只建教练
+./scripts/setup.sh --with-subtitle-agent  # 只建字幕侦察
+```
+
+脚本是幂等的：`VOCAB_AGENT_ID` / `VOCAB_SUBTITLE_AGENT_ID` 已存在就跳过，不会重复建。建失败只 warn，不影响后端启动；想单独重跑：
+
+```bash
+./.venv/bin/python scripts/create_agent.py
+./.venv/bin/python scripts/create_subtitle_agent.py
+```
 
 ### 4.4 启动并验证
 
@@ -179,6 +197,14 @@ cd ai-learn-english-chrome-extension
 ```
 
 脚本会自动找 `py -3.12` / `python3.12` / `python`，建 `.venv`、装依赖、生成 `.env`、提示粘 API Key。想指定解释器：`.\scripts\setup.ps1 -Python "C:\Python312\python.exe"`。
+
+`.env` 里有 Key 了，可以顺手建 agent（幂等，已建过就跳过）：
+
+```powershell
+.\scripts\setup.ps1 -WithAgents          # 教练 + 字幕侦察
+.\scripts\setup.ps1 -WithAgent           # 只建教练
+.\scripts\setup.ps1 -WithSubtitleAgent   # 只建字幕侦察
+```
 
 依赖装不动就换镜像：
 

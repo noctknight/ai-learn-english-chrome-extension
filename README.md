@@ -158,6 +158,7 @@ curl -X POST http://127.0.0.1:8000/plans/generate \
 | 计划 ReAct、单句难度、台词分析 | `VOCAB_CHAT_MODEL`（文本） |
 | 跟读转写、发音/释义/完整性判断 | `VOCAB_AUDIO_MODEL`（音频） |
 | 「学完这句下一步干什么」的教学决策 | 方舟 Managed Agents（`scripts/create_agent.py` 创建） |
+| 主字幕源没有中英对照时找字幕 | 方舟 Managed Agents（`scripts/create_subtitle_agent.py` 创建） |
 | 英文发音、中文释义播报 | 浏览器 `speechSynthesis` |
 
 > 方舟 `/audio/speech` 在当前账号下对所有 voice 返回 404，因此 TTS 改用浏览器原生语音合成：英文优先 `Samantha / Ava / Allison / Alex / Google US English`，中文优先 `Tingting / Meijia / Google 普通话`，缺 voice 时跳过不硬读。
@@ -192,10 +193,10 @@ ai-learn-english-chrome-extension/
 │   ├── routers/           # plan / session / learning / words / reviews / ...
 │   ├── agent/             # react.py 规划、ma.py 托管 Agent、coach.py 决策
 │   ├── learning/          # levels.py 释义口径、profile.py 画像、validity.py 有效性
-│   ├── subtitles/         # 字幕搜索 / 下载 / 解析
+│   ├── subtitles/         # 字幕搜索 / 下载 / 解析 / scout.py 字幕侦察 / 中英合并
 │   └── worker/            # self-host 事件落盘
 ├── extension/             # Chrome MV3：content.js 主逻辑、background.js 代理
-├── scripts/               # setup / dev / service / create_agent / e2e（.sh 与 .ps1 双平台）
+├── scripts/               # setup / dev / service / create_agent / create_subtitle_agent / e2e（.sh 与 .ps1 双平台）
 ├── tests/                 # pytest：计划、会话、SRS、降级
 ├── docs/                  # 架构 / API / 插件 / 配置 / 数据模型 / 开发 / 排错
 └── data/                  # SQLite 与运行时产物（不入库）

@@ -27,3 +27,6 @@ subtitles/*.srt
 
 # 开发截图（正式的放 docs/images/）
 data/*.png
+
+# 字幕侦察候选缓存（运行时产物）
+data/scout_cache.json

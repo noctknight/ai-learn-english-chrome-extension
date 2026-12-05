@@ -188,7 +188,9 @@ def next_plan(title: str, force_new: bool = False, db: Session = Depends(get_db)
     if sub_path and sub_path.exists():
         timeline = sub.parse_srt(sub_path)
     else:
-        _, timeline = sub.fetch_timeline(plan.tmdb_id, "movie", title_hint=str(plan.tmdb_id))
+        _, timeline = sub.fetch_timeline(
+            plan.tmdb_id, "movie", title_hint=str(plan.tmdb_id), movie=plan.title
+        )
 
     if not timeline:
         raise HTTPException(status_code=422, detail="字幕时间轴为空，无法生成计划")
