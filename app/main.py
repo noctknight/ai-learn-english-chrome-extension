@@ -24,7 +24,7 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title="AI学习API",
         description="影片跟读学习：ReAct 计划生成、合法字幕、音频模型评分、本地 worker 落盘",
-        version="0.3.0",
+        version=settings.app_version,
         lifespan=lifespan,
     )
 
@@ -57,6 +57,16 @@ def create_app() -> FastAPI:
             "audio_model": settings.audio_model,
             "worker_pending": worker.pending,
             "worker_processed": worker.processed,
+        }
+
+    @app.get("/version", tags=["meta"])
+    def version():
+        """插件进页面时对版本：低于 min 直接拦学习，低于 recommended 只提示。"""
+        return {
+            "server_version": settings.app_version,
+            "min_extension_version": settings.min_extension_version,
+            "recommended_extension_version": settings.recommended_extension_version,
+            "extensions_url": "chrome://extensions/",
         }
 
     @app.get("/worker/status", tags=["meta"])

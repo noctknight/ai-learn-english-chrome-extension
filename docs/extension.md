@@ -110,6 +110,19 @@ idle ──到句尾──> speaking（示范英文/中文）
 
 拖进度条会按新位置重算 `state.triggered`（后面的句子重新可学、前面 5 秒外的算放过去），所以「拖回去重看」不会把句子永久判死。
 
+## 版本检查
+
+`init()` 的第一件事不是读档案，而是比版本（`fetchVersion()` → `background.js` 的 `VERSION` → `GET /version`）。插件版本号取自 `chrome.runtime.getManifest().version`，逐段数值比较：
+
+| 比较结果 | 表现 |
+|---|---|
+| 插件 < 后端 `min_extension_version` | 全屏 `#verGate`「插件该更新了」，写明当前 / 需要的版本、三步操作和 `chrome://extensions` 地址；按钮「打开扩展管理页」走 `OPEN_EXTENSIONS`（`chrome.tabs.create`），「这次先不学」直接关掉；本页 `state.enabled = false`，idle 区留「重新检查版本」 |
+| 插件 < `recommended_extension_version` | 不拦，头部 chip「插件可更新 →」，点它开扩展管理页 |
+| 插件 > 后端 `server_version` | 不拦，chip 显示「后端在跑旧代码 x.y.z」——一般是后端没重启 |
+| 后端没起 / `/version` 404 | 跳过检查，落到原来的离线提示 |
+
+版本卡排在建档和时长卡前面：协议对不上时先让人升级，别让人白填一遍资料。开扩展页失败时卡片里会出现一行「手动复制 `chrome://extensions` 打开」。
+
 ## 本地存储
 
 | key | 内容 |

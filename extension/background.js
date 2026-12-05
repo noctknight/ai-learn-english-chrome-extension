@@ -148,6 +148,18 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         chrome.runtime.openOptionsPage();
         return sendResponse({ ok: true });
       }
+      if (msg.type === "VERSION") {
+        return sendResponse({ ok: true, data: await apiFetch("/version") });
+      }
+      if (msg.type === "OPEN_EXTENSIONS") {
+        // chrome:// 不能从页面链接直接跳，只能由扩展自己开标签页
+        try {
+          await chrome.tabs.create({ url: "chrome://extensions/" });
+          return sendResponse({ ok: true, data: { opened: true } });
+        } catch (err) {
+          return sendResponse({ ok: false, error: String(err && err.message || err) });
+        }
+      }
       if (msg.type === "HEALTH") {
         return sendResponse({ ok: true, data: await apiFetch("/health") });
       }

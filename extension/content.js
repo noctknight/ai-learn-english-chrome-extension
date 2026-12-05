@@ -31,6 +31,7 @@
     windowMinutes: 0,
     windowDone: false,
     gateCanceled: false,     // 用户在选人卡片上点了「先不选 / 今天先不学」
+    version: null,           // {mine, min, rec, server, blocked, outdated, behindServer}
   };
 
   const send = (msg) => new Promise((resolve) => chrome.runtime.sendMessage(msg, resolve));
@@ -395,6 +396,18 @@
         </div>
       </div>
     </div>
+    <div class="gate hidden" id="verGate">
+      <div class="gateCard">
+        <h3>插件该更新了</h3>
+        <p id="verWho"></p>
+        <div class="startHint" id="verHow"></div>
+        <div class="gateErr" id="verErr"></div>
+        <button class="gateSubmit" id="verOpen">打开扩展管理页</button>
+        <div class="gateFoot">
+          <button id="verSkip">这次先不学</button>
+        </div>
+      </div>
+    </div>
     <div class="gate hidden" id="endGate">
       <div class="gateCard">
         <h3 id="endTitle">今天的份额看完了</h3>
@@ -723,8 +736,12 @@
   }
 
   shadow.addEventListener("click", (e) => {
-    const el = e.target && e.target.closest && e.target.closest("[data-retry],[data-reload],[data-setup]");
+    const el = e.target && e.target.closest && e.target.closest("[data-retry],[data-reload],[data-setup],[data-ext]");
     if (!el) return;
+    if (el.dataset.ext) {                             // 「插件可更新」chip
+      openExtensionsPage();
+      return;
+    }
     if (el.dataset.setup) {                           // 取消过的人想学时再点回来
       state.gateCanceled = false;
       state.enabled = true;
@@ -969,8 +986,14 @@
     const win = state.window
       ? `<span class="chip">今天 ${fmtHms(state.window.start)}–${fmtHms(state.window.end)}</span>`
       : "";
+    const ver = state.version;
+    const verChip = ver && ver.outdated
+      ? '<span class="chip" data-ext="1" style="cursor:pointer">插件可更新 →</span>'
+      : ver && ver.behindServer
+        ? `<span class="chip" style="color:#ffd28a">后端在跑旧代码 ${escapeHtml(ver.server)}</span>`
+        : "";
     $("sub").innerHTML =
-      who + `<span class="chip">${p.level_label}</span>${win}` +
+      who + `<span class="chip">${p.level_label}</span>${win}${verChip}` +
       `目标 ${p.target_words[0]}-${p.target_words[1]} 词` +
       ` · 每 ${p.interval_minutes} 分钟一句` + (state.note ? ` · ${state.note}` : "");
   }
@@ -1870,6 +1893,67 @@
     });
   }
 
+  // 版本对齐：插件 / 后端协议必须对得上，落后就提示去重新加载插件
+  function cmpVer(a, b) {
+    const pa = String(a || "0").split(/[.+-]/).map((x) => parseInt(x, 10) || 0);
+    const pb = String(b || "0").split(/[.+-]/).map((x) => parseInt(x, 10) || 0);
+    for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {
+      const d = (pa[i] || 0) - (pb[i] || 0);
+      if (d) return d > 0 ? 1 : -1;
+    }
+    return 0;
+  }
+
+  function openExtensionsPage() {
+    return send({ type: "OPEN_EXTENSIONS" });
+  }
+
+  async function fetchVersion() {
+    const r = await send({ type: "VERSION" });
+    if (!r || !r.ok || !r.data) return null;
+    const mine = chrome.runtime.getManifest().version;
+    const min = r.data.min_extension_version || "0.0.0";
+    const rec = r.data.recommended_extension_version || min;
+    const server = r.data.server_version || "";
+    return {
+      mine, min, rec, server,
+      blocked: cmpVer(mine, min) < 0,
+      outdated: cmpVer(mine, rec) < 0,
+      behindServer: !!server && cmpVer(mine, server) > 0,
+    };
+  }
+
+  function showVersionCard(info) {
+    return new Promise((resolve) => {
+      const gate = $("verGate");
+      $("verWho").textContent =
+        `当前插件 ${info.mine}，后端 ${info.server || "?"} 要求至少 ${info.min}。` +
+        "插件和后端的接口对不上，这一版先不学习。";
+      $("verHow").innerHTML =
+        "更新方法：<br>" +
+        "1. 点下面的「打开扩展管理页」（或手动在地址栏输入 <b>chrome://extensions</b>）；<br>" +
+        "2. 找到「AI 英语跟读教练」，点卡片上的刷新图标 ↻；<br>" +
+        "3. 回到这个页面按 F5 刷新。";
+      $("verErr").textContent = "";
+      const close = (value) => {
+        gate.classList.add("hidden");
+        resolve(value);
+      };
+      $("verOpen").onclick = async () => {
+        const r = await openExtensionsPage();
+        if (r && r.ok) {
+          $("verErr").textContent = "";
+          close("opened");
+        } else {
+          $("verErr").textContent =
+            "浏览器没让自动打开：请复制 chrome://extensions 到地址栏，回车后点插件的刷新图标。";
+        }
+      };
+      $("verSkip").onclick = () => close("skip");
+      gate.classList.remove("hidden");
+    });
+  }
+
   // 今天这一段：从上次没学完的那句开始，家长选的时长决定看到哪
   const fmtHms = (ms) => {
     const s = Math.max(0, Math.round((ms || 0) / 1000));
@@ -1994,6 +2078,25 @@
 
   async function init(overrideTitle) {
     layout();
+    // 先比版本：插件和后端协议对不上时，建档、选时长都没意义
+    const ver = await fetchVersion();          // 后端不可用时返回 null，走后面的离线提示
+    state.version = ver;
+    if (ver && ver.blocked) {
+      think(false);
+      state.enabled = false;
+      $("title").textContent = "插件该更新了";
+      $("sub").textContent = `插件 ${ver.mine} < 需要的 ${ver.min}`;
+      const choice = await showVersionCard(ver);
+      $("idle").classList.remove("hidden");
+      if (choice === "opened") {
+        $("idle").innerHTML = "扩展管理页已经打开：点插件的刷新图标，然后回到这里按 F5。" +
+          '<div class="fixRow"><button class="ghost" data-reload="1">我刷新过了，重新检查</button></div>';
+      } else {
+        $("idle").innerHTML = "这一版先不学，只看电影。" +
+          '<div class="fixRow"><button class="ghost" data-reload="1">重新检查版本</button></div>';
+      }
+      return;
+    }
     state.activeProfile = await ensureProfile();
     const override = (overrideTitle && String(overrideTitle).trim()) || "";
     if (!state.activeProfile && state.gateCanceled) {

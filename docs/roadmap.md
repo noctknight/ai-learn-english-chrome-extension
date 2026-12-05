@@ -59,6 +59,25 @@
 
 ---
 
+## M0.6 · 版本对齐（已交付）
+
+插件是 `--load-extension` 加载的，没有商店自动更新；后端一改接口，用户手里可能还是旧插件。现在两边都有版本号，进页面先对一次。
+
+### 已交付
+
+- **`GET /version`**：返回 `server_version` / `min_extension_version` / `recommended_extension_version` / `extensions_url`，三个版本号由 `VOCAB_APP_VERSION` 等环境变量控制。
+- **硬闸**：插件版本低于 `min_extension_version` → 全屏卡片说明「插件 0.1.0 < 需要的 0.4.0」、三步更新操作、`chrome://extensions` 地址，并给「打开扩展管理页」按钮（`chrome.tabs.create`，网页里的 `<a href="chrome://…">` 是被浏览器禁止的）。
+- **软提示**：低于 `recommended` 只是头部 chip 变色可点；插件比后端新时提示「后端在跑旧代码」，提醒重启服务。
+- **一致性**：`tests/test_version.py` 断言 `/version` 字段形状，并强制 `manifest.json` 的 `version == recommended_extension_version`，避免两边只改一边。
+
+### 后续
+
+- [ ] 真正的自动更新：企业策略下发或自建 `update_url` 分发 crx
+- [ ] 版本卡里区分「你这版是 git 加载的」与「安装包安装的」，给出对应命令（现在是统一的 `git pull` + 刷新）
+- [ ] 后端接口的破坏性变更前先抬 `min_extension_version`，把这条写进发布检查清单
+
+---
+
 ## M1 · 多站点支持（P1）
 
 现在 `extension/manifest.json` 只声明 `*://*.iqiyi.com/*`，`content.js` 里也硬编码了爱奇艺的标题结构。要支持更多站点，核心不是「再写一个 content script」，而是把**播放器差异**收口。

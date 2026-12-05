@@ -7,6 +7,11 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///./data/vocab.db"
     data_dir: str = "./data"
 
+    # 版本对齐：插件每次进页面都会比一次，落后就提示去 chrome://extensions 重新加载
+    app_version: str = "0.4.0"
+    min_extension_version: str = "0.4.0"          # 低于它就直接拦下学习（协议可能不兼容）
+    recommended_extension_version: str = "0.4.0"  # 低于它只提示，不拦
+
     # 火山引擎方舟（Ark）OpenAI 兼容接口
     llm_base_url: str = "https://ark.cn-beijing.volces.com/api/v3"
     llm_api_key: str = ""

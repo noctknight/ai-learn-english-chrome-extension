@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### 版本
+
+- 插件 `manifest.json`：`0.1.0` → `0.4.0`（与后端 `recommended_extension_version` 对齐，有单测约束）。
+
 ### 新增
 - 今日时长：每次进播放页先弹配置卡（学习者 + 20/30/45/60/90/120 分钟），后端按 `duration_minutes` 算今天这一段的时间窗，窗口外的句子不触发学习。
 - 续播：`/plans/next` 返回 `resume_ms` / `pending`，插件自动把进度条挪到上次没学完的那句。
@@ -14,6 +18,7 @@
 - 字幕侦察 Agent（`subtitle-scout`）：主字幕源拿不到中英对照时，由方舟 Managed Agents 去公开字幕站找候选直链，后端自己下载校验；候选缓存 7 天。
 - 字幕下载支持 `.zip` / `.srt.gz`（只取压缩包里最大的 `.srt`），中文 SRT 兼容 GBK。
 - 中英分轨自动合并：只有中文轨和英文轨时按时间轴双指针对齐，写成 `<片名>_merged.srt`。
+- 版本对齐：`GET /version` 返回后端版本、插件最低 / 推荐版本；插件进播放页先比对，落后到最低版本以下就全屏拦下并给 `chrome://extensions` 入口与三步操作说明，落后于推荐版本只在头部提示。
 - `scripts/create_subtitle_agent.py`；`setup.sh` / `setup.ps1` 增加 `--with-agent` / `--with-subtitle-agent` / `--with-agents`（PS：`-WithAgent` 等）。
 
 ### 修复

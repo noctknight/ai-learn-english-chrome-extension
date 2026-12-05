@@ -187,3 +187,31 @@
 curl -s http://127.0.0.1:8000/health
 # {"status":"ok","chat_model":"…","audio_model":"…","worker_pending":0,"worker_processed":0}
 ```
+
+## 版本
+
+### `GET /version`
+
+插件进播放页第一件事就是拿它比自己。
+
+```bash
+curl -s http://127.0.0.1:8000/version
+# {"server_version":"0.4.0","min_extension_version":"0.4.0",
+#  "recommended_extension_version":"0.4.0","extensions_url":"chrome://extensions/"}
+```
+
+| 字段 | 含义 |
+|---|---|
+| `server_version` | 后端自己的版本（与 `FastAPI(version=…)`、`/openapi.json` 一致） |
+| `min_extension_version` | 低于它插件会被拦下，本页不学习 |
+| `recommended_extension_version` | 低于它只提示「插件可更新」，照常学习 |
+| `extensions_url` | 扩展管理页地址，插件用它开新标签 |
+
+判定规则（插件侧 `cmpVer`，逐段数值比较）：
+
+| 情况 | 插件行为 |
+|---|---|
+| `plugin < min` | 全屏卡片「插件该更新了」+ 三步操作 + 打开扩展管理页；本页不学习 |
+| `min ≤ plugin < recommended` | 照常学，头部 chip 提示「插件可更新 →」 |
+| `plugin > server` | 照常学，chip 提示「后端在跑旧代码 x.y.z」（重启后端即可） |
+| `/version` 拿不到（后端没起） | 跳过版本检查，走原来的「连不上后端」提示 |

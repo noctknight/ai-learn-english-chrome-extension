@@ -94,10 +94,18 @@ open http://127.0.0.1:8000/docs
 1. 打开 `chrome://extensions`，开启「开发者模式」；
 2. 「加载已解压的扩展程序」→ 选 `extension/` 目录；
 3. 插件选项里确认 API 地址（默认 `http://127.0.0.1:8000`）；
-4. 打开爱奇艺对应影片播放页：第一次会弹「先认识一下」卡片，填昵称、年龄、英语水平（4 档自评）才能开始；
+4. 打开爱奇艺对应影片播放页：插件先比对版本（后端 `/version` 的 `min_extension_version` 比插件 `manifest.version` 新就直接拦下并给更新入口），然后再弹「先认识一下」卡片，填昵称、年龄、英语水平（4 档自评）才能开始；
 5. 之后右侧出现面板，标题旁是当前学习者的昵称，点它可切换 / 新建档案。
 
 > 想让后端常驻（开机自启、崩溃自动拉起）：`./scripts/service.sh install`，详见 [docs/configuration.md](docs/configuration.md)。
+
+**更新插件**（这个仓库是 `--load-extension` 加载的，没有商店自动更新）：
+
+1. `git pull`；
+2. 打开 `chrome://extensions`，点插件卡片上的刷新图标；
+3. 回到播放页按 F5。
+
+插件版本落后时面板会自己弹卡片说明这三步，并给一个「打开扩展管理页」按钮（`chrome://` 地址不能从网页 `<a>` 跳，只能由扩展 `chrome.tabs.create` 打开）。
 
 生成第一部片的学习计划：
 
@@ -187,6 +195,7 @@ curl -X POST http://127.0.0.1:8000/plans/generate \
 | `POST` | `/analysis/line` · `/learning/speech` | 台词分析、语音评估（早期 API，仍可用） |
 | `GET` `POST` | `/profiles` | 学习者档案列表 / 新建（第一个档案会自动认领历史计划） |
 | `GET` `PATCH` `DELETE` | `/profiles/{id}` · `/profiles/{id}/progress` | 档案详情、修改、删除，以及单个档案的学习进度 |
+| `GET` | `/version` | 版本对齐：后端版本、插件最低 / 推荐版本 |
 | `GET` | `/health` | 健康检查 |
 
 所有业务接口都认 `X-Profile-Id` 请求头：带上就只看这个档案的数据，不带只看 `user_id IS NULL` 的老数据（CLI 用）。
