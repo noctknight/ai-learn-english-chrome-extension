@@ -25,13 +25,27 @@
   const send = (msg) => new Promise((resolve) => chrome.runtime.sendMessage(msg, resolve));
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+  const SITE_TITLES = /^(爱奇艺|iQIYI|奇艺|首页|搜索|搜索结果|电视剧|电影|综艺|动漫|少儿|会员|登录|注册)$/i;
+  const titleCase = (t) => (t || "").replace(/在线观看|高清|完整版|免费|正片|国语版|中文版/g, "").trim();
+
+  // 片名识别：og:title > document.title > h1，过滤站点名（爱奇艺页面常有 h1=爱奇艺）
   function guessTitle() {
-    const h1 = document.querySelector("h1");
-    if (h1 && h1.innerText.trim()) return h1.innerText.trim();
     const og = document.querySelector('meta[property="og:title"]');
-    if (og) return og.content.replace(/[-_].*$/, "").trim();
-    const raw = document.title || "";
-    return raw.split(/[-_|]/)[0].replace(/在线观看|高清|完整版/g, "").trim();
+    const ogt = og && og.content ? titleCase(og.content.replace(/[-_|].*$/, "")) : "";
+    if (ogt && !SITE_TITLES.test(ogt)) return ogt;
+
+    const docTitle = titleCase((document.title || "").split(/[-_|]/)[0]);
+    if (docTitle && !SITE_TITLES.test(docTitle)) return docTitle;
+
+    const h1s = Array.from(document.querySelectorAll("h1"))
+      .map((h) => titleCase(h.innerText))
+      .filter(Boolean);
+    const h1 = h1s
+      .filter((t) => !SITE_TITLES.test(t) && t.length <= 40)
+      .sort((a, b) => b.length - a.length)[0];
+    if (h1) return h1;
+
+    return ogt || docTitle || h1s[0] || "";
   }
 
   // 页面上可能同时存在多个 video（广告层、预加载层），选真正在放的那个
@@ -145,6 +159,10 @@
       .block h4 { margin: 0 0 8px; font-size: 12px; color: #7d90ad; font-weight: 600;
         letter-spacing: .08em; display: flex; justify-content: space-between; }
       .block h4 em { font-style: normal; color: #5f7393; letter-spacing: 0; }
+      .fixRow { display: flex; gap: 8px; margin-top: 10px; }
+      .fixRow input { flex: 1; min-width: 0; box-sizing: border-box; padding: 8px 10px;
+        border-radius: 9px; border: 1px solid rgba(255,255,255,.16);
+        background: rgba(255,255,255,.06); color: #eaf1ff; font-size: 13px; }
       .list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 7px; }
       .list li { background: rgba(255,255,255,.035); border-radius: 9px; padding: 8px 10px;
         font-size: 12.5px; color: #c6d3e6; display: flex; gap: 8px; align-items: baseline; }
@@ -284,6 +302,20 @@
   function syncBubble() {
     $("bubble").classList.toggle("alert", !!state.activeItem);
   }
+
+  shadow.addEventListener("click", (e) => {
+    const btn = e.target && e.target.closest && e.target.closest("[data-retry]");
+    if (!btn) return;
+    const input = shadow.getElementById("titleFix");
+    const v = input && input.value.trim();
+    if (v) init(v);
+  });
+  shadow.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && e.target && e.target.id === "titleFix") {
+      const v = e.target.value.trim();
+      if (v) init(v);
+    }
+  });
 
   $("toggle").addEventListener("click", () => setCollapsed(true));
   $("bubble").addEventListener("click", () => setCollapsed(false));
@@ -740,9 +772,9 @@
   setInterval(tick, 250);
 
   // ---------- 初始化 ----------
-  async function init() {
+  async function init(overrideTitle) {
     layout();
-    const title = guessTitle();
+    const title = (overrideTitle && String(overrideTitle).trim()) || guessTitle();
     $("sub").textContent = "正在读取你的学习记录…";
     const slowHint = setTimeout(() => {
       $("sub").textContent = "还在匹配计划，新片要现场生成，最多约 1 分钟…";
@@ -764,13 +796,23 @@
       const why = String(next?.error || "");
       const offline = /Failed to fetch|NetworkError|ECONNREFUSED|ERR_|fetch failed/i.test(why);
       $("title").textContent = title || "跟读教练";
+      const notFound = /404|还没有学习计划/i.test(why);
       $("sub").textContent = offline
         ? "连不上本地服务 127.0.0.1:8000"
-        : "计划接口报错：" + why.slice(0, 80);
+        : notFound
+          ? `没匹配到「${title || "这部片"}」的学习计划`
+          : "计划接口报错：" + why.slice(0, 80);
       clearTimeout(slowHint);
-      $("idle").textContent = offline
-        ? "先启动后端：cd ~/git/ai-learning-api && ./scripts/dev.sh"
-        : "多半是生成计划时模型请求超时或失败，等一会儿重试一次";
+      if (notFound) {
+        $("idle").innerHTML =
+          `识别到的片名是「${escapeHtml(title || "空")}」，可以改成正确片名重试：` +
+          `<div class="fixRow"><input id="titleFix" placeholder="例如 疯狂动物城" value="">` +
+          `<button class="primary" data-retry="1">重新匹配</button></div>`;
+      } else {
+        $("idle").textContent = offline
+          ? "先启动后端：cd ~/git/ai-learning-api && ./scripts/dev.sh"
+          : "多半是生成计划时模型请求超时或失败，等一会儿重试一次";
+      }
       return;
     } else if (next.data.mode === "exhausted") {
       $("title").textContent = title || "跟读教练";
