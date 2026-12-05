@@ -11,6 +11,7 @@
     profile: null,
     sessionId: null,
     planId: null,
+    recording: false,
     offsetMs: 0,
     offsetManual: false,
     items: [],
@@ -135,12 +136,21 @@
         box-sizing: border-box; left: auto; right: 12px;
         width: min(608px, calc(100vw - 24px));
         display: flex; flex-direction: column; gap: 12px; padding: 18px 18px 14px;
-        background: rgba(9, 13, 24, .95); color: #fff; border-radius: 18px;
+        background: linear-gradient(165deg, rgba(16,24,42,.97), rgba(8,12,22,.97)); color: #fff; border-radius: 18px;
         font: 14px/1.6 -apple-system, "PingFang SC", sans-serif;
-        box-shadow: 0 16px 48px rgba(0,0,0,.5); border: 1px solid rgba(255,255,255,.08);
-        backdrop-filter: blur(10px); overflow: hidden;
+        box-shadow: 0 18px 52px rgba(0,0,0,.55), inset 0 1px 0 rgba(140,190,255,.18);
+        border: 1px solid rgba(120,170,255,.16);
+        backdrop-filter: blur(12px); overflow: hidden;
       }
       .shell.armed { visibility: visible; }
+      .shell::before { content: ""; position: absolute; inset: 0 0 auto; height: 160px; pointer-events: none;
+        background: radial-gradient(120% 100% at 18% 0%, rgba(78,150,255,.20), rgba(10,18,34,0) 70%); }
+      .orbWrap { flex: none; width: 70px; display: flex; flex-direction: column; align-items: center; gap: 1px; }
+      .orb { width: 62px; height: 62px; display: block; }
+      .orbText { font-size: 9.5px; letter-spacing: .16em; color: #6d86ab; white-space: nowrap; }
+      .shell.compact .orbWrap { width: 50px; }
+      .shell.compact .orb { width: 44px; height: 44px; }
+      .shell.compact .orbText { display: none; }
       .shell.compact { padding: 12px 14px 10px; gap: 8px; border-radius: 14px; }
       .shell.compact .en { font-size: 21px; margin: 6px 0; }
       .shell.compact .card { padding: 12px 12px 10px; }
@@ -167,8 +177,9 @@
         background: #1b2740; color: #9ecbff; margin-right: 6px; }
       .head button { all: unset; cursor: pointer; color: #8fa4c4; font-size: 12px; padding: 2px 4px; }
       .body { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 16px; padding-right: 4px; }
-      .card { background: linear-gradient(180deg, rgba(30,42,68,.85), rgba(20,28,46,.85));
-        border: 1px solid rgba(255,255,255,.07); border-radius: 14px; padding: 18px 18px 14px; }
+      .card { background: linear-gradient(180deg, rgba(28,40,66,.9), rgba(16,23,39,.9));
+        border: 1px solid rgba(120,170,255,.14); border-radius: 14px; padding: 18px 18px 14px;
+        box-shadow: inset 0 1px 0 rgba(150,200,255,.10); }
       .card.hidden { display: none; }
       .tag { font-size: 11px; color: #8ab4f8; letter-spacing: .1em; text-transform: uppercase; }
       .en { font-size: 27px; font-weight: 650; margin: 10px 0; line-height: 1.38; }
@@ -233,6 +244,10 @@
     </style>
     <div class="shell" id="shell">
       <div class="head">
+        <div class="orbWrap">
+          <canvas class="orb" id="orb"></canvas>
+          <div class="orbText" id="orbText">等待</div>
+        </div>
         <div class="meta">
           <div class="title" id="title">跟读教练</div>
           <div class="sub" id="sub">正在读取你的学习记录…</div>
@@ -283,6 +298,139 @@
   document.documentElement.appendChild(host);
 
   const $ = (id) => shadow.getElementById(id);
+
+  // ---------- 贾维斯式光球 ----------
+  // 等待（用户看视频）= 绕中心慢速自转；讲解（插件在说话）= 随音量向外律动；
+  // 收听（用户在读）= 所有粒子沿 ∞ 双纽线奔跑。音量来自麦克风 RMS 或说话强度的模拟包络。
+  const orb = (() => {
+    const cv = $("orb");
+    const g = cv.getContext("2d");
+    const DPR = Math.min(2, window.devicePixelRatio || 1);
+    const S = 62;
+    cv.width = S * DPR;
+    cv.height = S * DPR;
+    g.scale(DPR, DPR);
+    const C = S / 2;
+    const N = 96;
+    const parts = [];
+    for (let i = 0; i < N; i += 1) {
+      parts.push({
+        a: (i / N) * Math.PI * 2 + Math.random() * 0.18,
+        r: 15 + Math.random() * 5,
+        w: 0.55 + Math.random() * 1.1,
+        ph: Math.random() * Math.PI * 2,
+      });
+    }
+    const LABEL = { idle: "等待", speaking: "讲解中", listening: "在听你说" };
+    let mode = "idle";
+    let level = 0;
+    let smooth = 0;
+    let t0 = performance.now();
+    let last = t0;
+
+    function frame(now) {
+      const shell = $("shell");
+      if (document.hidden || (shell && shell.classList.contains("closed"))) {
+        last = now;
+        requestAnimationFrame(frame);
+        return;                                  // 面板收起 / 标签页在后台就别画了
+      }
+      const dt = Math.min(0.1, (now - last) / 1000);
+      last = now;
+      const t = (now - t0) / 1000;
+      smooth += (level - smooth) * Math.min(1, dt * 9);
+      g.clearRect(0, 0, S, S);
+
+      const boost = (mode === "speaking" ? 0.32 : 0.18) + smooth * (mode === "speaking" ? 0.7 : 0.4);
+      const halo = g.createRadialGradient(C, C, 1, C, C, C);
+      halo.addColorStop(0, `rgba(130,215,255,${0.18 + boost * 0.38})`);
+      halo.addColorStop(0.55, `rgba(60,140,255,${0.08 + boost * 0.16})`);
+      halo.addColorStop(1, "rgba(8,16,32,0)");
+      g.fillStyle = halo;
+      g.beginPath();
+      g.arc(C, C, C, 0, Math.PI * 2);
+      g.fill();
+
+      const listening = mode === "listening";
+      const speaking = mode === "speaking";
+      const tint = listening ? "150,255,240" : speaking ? "160,205,255" : "110,185,255";
+
+      g.globalCompositeOperation = "lighter";
+      for (const p of parts) {
+        let x;
+        let y;
+        let alpha = 0.8;
+        if (listening) {
+          // 双纽线 x=cos u/(1+sin²u)，y=sin u·cos u/(1+sin²u)，跑起来就是一个横着的 8
+          const u = p.a + t * (1.1 + p.w * 0.3);
+          const den = 1 + Math.sin(u) * Math.sin(u);
+          const A = 19 * (1 + smooth * 0.4);
+          x = C + (A * Math.cos(u)) / den;
+          y = C + (A * Math.sin(u) * Math.cos(u)) / den;
+          alpha = 0.5 + 0.5 * Math.abs(Math.cos(u));
+        } else {
+          const spin = speaking ? 0.9 : 0.13;               // 等待时约 45s 转一圈
+          const ang = p.a + t * spin * p.w;
+          const pulse = speaking
+            ? (0.5 + 0.5 * Math.sin(t * 9 + p.ph)) * (0.45 + smooth * 1.0)
+            : 0.1 * Math.sin(t * 0.85 + p.ph);
+          const r = p.r * (1 + pulse * 0.5) + (speaking ? smooth * 6.5 : 0);
+          x = C + Math.cos(ang) * r;
+          y = C + Math.sin(ang) * r;
+        }
+        g.fillStyle = `rgba(${tint},${Math.max(0.18, Math.min(1, alpha))})`;
+        g.beginPath();
+        g.arc(x, y, 1.0 + p.w * 0.55 + (speaking ? smooth * 0.5 : 0), 0, Math.PI * 2);
+        g.fill();
+      }
+      g.globalCompositeOperation = "source-over";
+      if (mode === "idle") {
+        // 一圈慢慢扫过去的弧线：粒子是对称的，靠它才看得出“在自转”
+        const ang = t * 0.5;
+        g.strokeStyle = "rgba(140,210,255,.65)";
+        g.lineWidth = 1.8;
+        g.lineCap = "round";
+        g.beginPath();
+        g.arc(C, C, 24, ang, ang + Math.PI * 0.42);
+        g.stroke();
+        g.fillStyle = "rgba(200,240,255,.9)";
+        g.beginPath();
+        g.arc(C + Math.cos(ang + Math.PI * 0.42) * 24, C + Math.sin(ang + Math.PI * 0.42) * 24, 1.6, 0, Math.PI * 2);
+        g.fill();
+      } else if (mode === "speaking") {
+        // 说话时套一圈随音量鼓胀的环
+        g.strokeStyle = `rgba(150,210,255,${0.18 + smooth * 0.5})`;
+        g.lineWidth = 1.6;
+        g.beginPath();
+        g.arc(C, C, 20 + smooth * 9, 0, Math.PI * 2);
+        g.stroke();
+      }
+      g.fillStyle = "rgba(225,245,255,.92)";
+      g.beginPath();
+      g.arc(C, C, 1.5 + smooth * 2.4, 0, Math.PI * 2);
+      g.fill();
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+
+    let shown = "";
+    host.dataset.orb = "idle";
+    return {
+      setMode(m) {
+        if (!LABEL[m] || m === mode) return;
+        mode = m;
+        if (m !== "speaking") level = 0;
+        host.dataset.orb = m;                            // 排查用：等待/讲解/收听
+        if (shown !== LABEL[m]) {
+          shown = LABEL[m];
+          const el = $("orbText");
+          if (el) el.textContent = shown;
+        }
+      },
+      setLevel(v) { level = Math.max(0, Math.min(1, v || 0)); },
+      mode() { return mode; },
+    };
+  })();
 
   // ---------- 位置：给面板腾出位置，画面整体缩到左侧，谁也不压谁 ----------
   // 真实播放页里 <video> 外面还套着播放器容器，只缩 video 会留黑边、控件层也不跟着缩，
@@ -410,8 +558,9 @@
   }
 
   shadow.addEventListener("click", (e) => {
-    const btn = e.target && e.target.closest && e.target.closest("[data-retry]");
-    if (!btn) return;
+    const el = e.target && e.target.closest && e.target.closest("[data-retry],[data-reload]");
+    if (!el) return;
+    if (el.dataset.reload) { init(); return; }        // 刷新键：重读片名、重新匹配
     const input = shadow.getElementById("titleFix");
     const v = input && input.value.trim();
     if (v) init(v);
@@ -467,6 +616,11 @@
         return resolve();                    // 没有对应语音就别用错声音硬读
       }
       try { speechSynthesis.cancel(); } catch { /* ignore */ }
+      orb.setMode("speaking");
+      const lvTimer = setInterval(() => {
+        const t = performance.now() / 1000;
+        orb.setLevel(0.5 + 0.28 * Math.sin(t * 6.2) + 0.16 * Math.sin(t * 11.7 + 1.3));
+      }, 90);
       const u = new SpeechSynthesisUtterance(text);
       u.voice = voice;
       u.lang = voice.lang;
@@ -515,6 +669,8 @@
   // ---------- 录音 + 静音自动停止 ----------
   async function recordWithVAD() {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    state.recording = true;
+    orb.setMode("listening");
     const ctx = new AudioContext();
     if (ctx.state === "suspended") await ctx.resume();
     const source = ctx.createMediaStreamSource(stream);
@@ -544,6 +700,7 @@
           sum += d * d;
         }
         const rms = Math.sqrt(sum / buf.length);
+        orb.setLevel(rms * 3.2);
         frames += 1;
         if (rms > peak) peak = rms;
         if (rms > 0.02) voicedFrames += 1;
@@ -557,6 +714,8 @@
       }, 120);
     });
 
+    state.recording = false;
+    orb.setMode("idle");
     proc.disconnect();
     source.disconnect();
     analyser.disconnect();
@@ -1326,6 +1485,7 @@
         next: next && next.id, paused: v.paused,
         offset: Math.round((state.offsetMs || 0) / 100) / 10,
         calib: autoCalib.samples.length, calibManual: state.offsetManual,
+        orb: orb.mode(),
       });
     }
 
@@ -1447,15 +1607,17 @@
       clearTimeout(slowHint);
       const offline = /Failed to fetch|NetworkError|ECONNREFUSED|ERR_|fetch failed/i.test(lastErr);
       $("title").textContent = title || "跟读教练";
+      const reload = '<div class="fixRow"><button class="ghost" data-reload="1">刷新片名，重新识别</button></div>';
       if (offline) {
         $("sub").textContent = "连不上本地服务 127.0.0.1:8000";
-        $("idle").textContent = "先启动后端：cd ~/git/ai-learning-api && ./scripts/dev.sh";
+        $("idle").innerHTML =
+          "先启动后端：cd ~/git/ai-learning-api && ./scripts/dev.sh" + reload;
       } else {
         $("sub").textContent = title ? `没匹配到「${title}」的学习计划` : "没识别出片名";
         $("idle").innerHTML =
           `识别到的片名是「${escapeHtml(title || "空")}」，可以改成正确片名重试：` +
           `<div class="fixRow"><input id="titleFix" placeholder="例如 疯狂动物城" value="">` +
-          `<button class="primary" data-retry="1">重新匹配</button></div>`;
+          `<button class="primary" data-retry="1">重新匹配</button></div>` + reload;
       }
       return;
     }
