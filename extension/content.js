@@ -25,6 +25,11 @@
     briefs: {},
     lastT: null,
     activeProfile: null,     // {id, name, level_label}
+    resumeMs: null,          // 上次学到哪（/plans/next 返回）
+    resumePending: 0,
+    window: null,            // {start, end} 今天这一段的时间窗（影片毫秒）
+    windowMinutes: 0,
+    windowDone: false,
   };
 
   const send = (msg) => new Promise((resolve) => chrome.runtime.sendMessage(msg, resolve));
@@ -278,6 +283,15 @@
       .gateFoot { margin-top: 10px; display: flex; justify-content: space-between; }
       .gateFoot button { all: unset; cursor: pointer; font-size: 12px; color: #7f93b3; }
       .gateFoot button:hover { color: #9ecbff; }
+      /* 每进一部片先问「今天看多久」 */
+      .durGrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
+      .durGrid button { all: unset; cursor: pointer; text-align: center; padding: 10px 4px;
+        border-radius: 10px; border: 1px solid rgba(120,170,255,.22); background: #121a2c;
+        color: #dbe6f7; font-size: 13px; }
+      .durGrid button.on { border-color: #3b82f6; background: rgba(59,130,246,.18); color: #fff; }
+      .startLine { margin-top: 12px; font-size: 12.5px; color: #9ecbff; }
+      .startLine b { color: #fff; font-weight: 700; }
+      .startHint { margin-top: 6px; font-size: 12px; color: #7f93b3; line-height: 1.5; }
       .who { font-size: 11.5px; padding: 2px 8px; border-radius: 999px; cursor: pointer;
         background: #1b2740; color: #9ecbff; border: 1px solid rgba(120,170,255,.18); }
     </style>
@@ -355,6 +369,37 @@
         <div class="gateFoot">
           <button id="gateManage">管理多个学习者</button>
           <button id="gateRefresh">刷新</button>
+        </div>
+      </div>
+    </div>
+    <div class="gate hidden" id="startGate">
+      <div class="gateCard">
+        <h3>今天看多久？</h3>
+        <p id="startWho">选一个学习者，再定今天看多少分钟。</p>
+        <div class="durGrid" id="startDurs">
+          <button data-min="20">20 分钟</button>
+          <button data-min="30">30 分钟</button>
+          <button data-min="45">45 分钟</button>
+          <button data-min="60">1 小时</button>
+          <button data-min="90">1.5 小时</button>
+          <button data-min="120">2 小时</button>
+        </div>
+        <div class="startLine" id="startLine"></div>
+        <div class="startHint" id="startHint">一次看太久容易走神：小学生 20–30 分钟一段，学几句就够。</div>
+        <button class="gateSubmit" id="startGo">开始看电影</button>
+        <div class="gateFoot">
+          <button id="startSwitch">切换学习者</button>
+          <button id="startSkip">今天只看电影</button>
+        </div>
+      </div>
+    </div>
+    <div class="gate hidden" id="endGate">
+      <div class="gateCard">
+        <h3 id="endTitle">今天的份额看完了</h3>
+        <p id="endHint"></p>
+        <button class="gateSubmit" id="endMore">再看 15 分钟</button>
+        <div class="gateFoot">
+          <button id="endStop">今天不看了</button>
         </div>
       </div>
     </div>
@@ -913,8 +958,12 @@
       `${state.plan?.title || "跟读教练"}${state.items.length ? ` · ${done}/${state.items.length} 句` : ""}`;
     if (!p) return;
     const who = state.activeProfile ? `<span class="chip">${escapeHtml(state.activeProfile.name)}</span>` : "";
+    const win = state.window
+      ? `<span class="chip">今天 ${fmtHms(state.window.start)}–${fmtHms(state.window.end)}</span>`
+      : "";
     $("sub").innerHTML =
-      who + `<span class="chip">${p.level_label}</span>目标 ${p.target_words[0]}-${p.target_words[1]} 词` +
+      who + `<span class="chip">${p.level_label}</span>${win}` +
+      `目标 ${p.target_words[0]}-${p.target_words[1]} 词` +
       ` · 每 ${p.interval_minutes} 分钟一句` + (state.note ? ` · ${state.note}` : "");
   }
 
@@ -1576,6 +1625,25 @@
     setStatus(`已按字幕自动校准 ${value > 0 ? "+" : ""}${(value / 1000).toFixed(1)}s（${arr.length} 句样本）`, true);
   }
 
+  // 续播：把进度条挪到上次学到的位置（只往前跳，别把用户自己拖回的位置覆盖掉）
+  function seekToPosition(ms) {
+    if (!ms) return;
+    const target = ms / 1000;
+    const trySeek = (left) => {
+      const v = findVideo();
+      if (!v) {
+        if (left > 0) setTimeout(() => trySeek(left - 1), 500);
+        return;
+      }
+      if (Math.abs(v.currentTime - target) < 2) return;
+      try {
+        v.currentTime = target;
+        state.lastT = target * 1000;
+      } catch (e) { /* 有些播放器不让直接改，忽略 */ }
+    };
+    trySeek(20);
+  }
+
   // ---------- 时间轴触发 ----------
   const TAIL_MS = 350;          // 句尾留一点余量，保证最后一个词的原声放完
 
@@ -1591,6 +1659,24 @@
     state.lastT = t;
     const jumped = Math.abs(t - prev) > 2000;   // 拖动进度条，不当作“跨过句尾”
     scanSubtitle();                             // 顺手采一条字幕样本，用于自动校准
+
+    // 拖了进度条：按新的位置重算「哪些句子已经放过去了」。
+    // 往前拖不会把中间所有句子永久判死（拖回去还能学），往后拖也不用等 15 秒补触发。
+    if (jumped) {
+      const off = state.offsetMs || 0;
+      state.triggered = new Set(
+        state.items.filter((i) => i.end_ms + off < t - 5000).map((i) => i.id)
+      );
+    }
+
+    // 到今天的时长上限：暂停、收尾（学习卡正在弹时不打断，等这一句学完）
+    if (state.window && !state.windowDone && !state.activeItem &&
+        t >= state.window.end + (state.offsetMs || 0)) {
+      state.windowDone = true;
+      v.pause();
+      finishWindow();
+      return;
+    }
 
     const fire = (item) => {
       state.triggered.add(item.id);
@@ -1625,6 +1711,12 @@
     let lateStart = 0;
     for (const item of state.items) {
       if (item.done || state.triggered.has(item.id)) continue;
+      // 只在今天这一段里学习：窗口外的句子不打断观影
+      if (state.window) {
+        const endAt = item.end_ms + (state.offsetMs || 0);
+        if (endAt > state.window.end) continue;
+        if (endAt < state.window.start - 1000) { state.triggered.add(item.id); continue; }
+      }
       // 让电影把这句原声完整放完，放到句尾（下一句开口）的那一下再暂停，
       // 这样孩子先听到真人对白，再跟着学，不会把台词拦腰截断。
       // TAIL 是留给尾音的一点余量；state.offsetMs 是这部片的字幕偏移。
@@ -1639,8 +1731,6 @@
       // 只要还没播远就补上，别让这一句永远学不到
       if (!jumped && t > endAt && t - endAt <= 15000) {
         if (endAt > lateStart) { lateStart = endAt; lateItem = item; }
-      } else if (!jumped && t > endAt + 15000) {
-        state.triggered.add(item.id);   // 早就播过去了，跳过这句，别堵住后面的
       }
     }
     if (lateItem) fire(lateItem);
@@ -1753,6 +1843,111 @@
     });
   }
 
+  // 今天这一段：从上次没学完的那句开始，家长选的时长决定看到哪
+  const fmtHms = (ms) => {
+    const s = Math.max(0, Math.round((ms || 0) / 1000));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const sec = s % 60;
+    const two = (n) => String(n).padStart(2, "0");
+    return `${two(h)}:${two(m)}:${two(sec)}`;
+  };
+
+  function openStartCard(info) {
+    return new Promise((resolve) => {
+      const gate = $("startGate");
+      const durs = $("startDurs");
+      const line = $("startLine");
+      const hint = $("startHint");
+      const profile = info.profile;
+      let minutes = Number(info.minutes || 30);
+      const hasResume = Number(info.resumeMs) > 0;
+
+      const paint = () => {
+        durs.querySelectorAll("button").forEach((b) => {
+          b.classList.toggle("on", Number(b.dataset.min) === minutes);
+        });
+        const startMs = hasResume ? Number(info.resumeMs) : 0;
+        line.innerHTML = hasResume
+          ? `上次学到 <b>${fmtHms(startMs)}</b>，还剩 <b>${info.pending || 0}</b> 句。` +
+            `今天 ${minutes} 分钟，大约看到 <b>${fmtHms(startMs + minutes * 60000)}</b>`
+          : `这部片还没开始学，今天先看 <b>${minutes}</b> 分钟`;
+      };
+      $("startWho").textContent = profile
+        ? `当前学习者：${profile.name}${profile.level_label ? " · " + profile.level_label : ""}`
+        : "还没选学习者";
+      $("startHint").textContent = minutes <= 30
+        ? "20–30 分钟一段最稳：学几句、看完就停，明天接着看。"
+        : "时间越长，中间越容易走神；学完一段可以随时点「今天不看了」。";
+      paint();
+
+      durs.querySelectorAll("button").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          minutes = Number(btn.dataset.min);
+          paint();
+          $("startHint").textContent = minutes <= 30
+            ? "20–30 分钟一段最稳：学几句、看完就停，明天接着看。"
+            : "时间越长，中间越容易走神；学完一段可以随时点「今天不看了」。";
+        });
+      });
+
+      const close = (value) => {
+        gate.classList.add("hidden");
+        resolve(value);
+      };
+      $("startGo").onclick = () => {
+        try { chrome.storage.local.set({ watchMinutes: minutes }); } catch (e) { /* ignore */ }
+        close({ minutes });
+      };
+      $("startSwitch").onclick = () => close({ switch: true });
+      $("startSkip").onclick = () => close({ skip: true });
+      gate.classList.remove("hidden");
+    });
+  }
+
+  function openEndCard(info) {
+    return new Promise((resolve) => {
+      const gate = $("endGate");
+      $("endHint").textContent =
+        `今天看了 ${info.minutes} 分钟，学到 ${info.learned} 句。` +
+        "休息一下效果更好，明天从这句往后接着看。";
+      const close = (value) => {
+        gate.classList.add("hidden");
+        resolve(value);
+      };
+      $("endMore").onclick = () => close("more");
+      $("endStop").onclick = () => close("stop");
+      gate.classList.remove("hidden");
+    });
+  }
+
+  // 到点了：暂停并问一句，孩子不会一直看下去
+  async function finishWindow() {
+    const v = findVideo();
+    if (v) v.pause();
+    if ($("shell").classList.contains("closed")) setCollapsed(false, false);
+    await sayZh("今天的份额看完了。");
+    const choice = await openEndCard({
+      minutes: state.windowMinutes || 0,
+      learned: state.items.filter((i) => i.done).length,
+    });
+    if (choice === "more") {
+      const r = await send({ type: "EXTEND_WINDOW", sessionId: state.sessionId, extraMinutes: 15 });
+      if (r && r.ok && r.data && r.data.window_end_ms) {
+        state.window.end = r.data.window_end_ms;
+        state.windowMinutes = (state.windowMinutes || 0) + 15;
+        state.windowDone = false;
+        renderHeader();
+        await sayZh("再看十五分钟。");
+        if (v) v.play().catch(() => {});
+      }
+      return;
+    }
+    state.enabled = false;
+    setStatus("今天到这里，明天接着看", true);
+    try { await send({ type: "END_SESSION", sessionId: state.sessionId }); } catch (e) { /* ignore */ }
+  }
+
   async function ensureProfile() {
     const profiles = await fetchProfiles();
     if (profiles === null) return null;          // 后端不可用，交给后面的离线提示
@@ -1804,6 +1999,8 @@
         state.plan = { title: next.data.title };
         state.profile = next.data.profile;
         state.note = next.data.note || "";
+        state.resumeMs = next.data.resume_ms == null ? null : Number(next.data.resume_ms);
+        state.resumePending = Number(next.data.pending || 0);
         const whoChip = state.activeProfile
           ? `<span class="chip">${escapeHtml(state.activeProfile.name)}</span>` : "";
         $("sub").innerHTML =
@@ -1862,7 +2059,42 @@
 
     clearTimeout(slowHint);
 
-    const s = await send({ type: "START_SESSION", planId });
+    // 每次进片都先问一遍：谁在学 + 家长今天给多久
+    think(false);
+    let lastMinutes = 30;
+    try {
+      const st = await chrome.storage.local.get(["watchMinutes"]);
+      lastMinutes = Number(st.watchMinutes) || 30;
+    } catch (e) { /* ignore */ }
+    const decision = (await openStartCard({
+      profile: state.activeProfile,
+      resumeMs: state.resumeMs,
+      pending: state.resumePending,
+      minutes: lastMinutes,
+    })) || {};
+
+    if (decision.switch) {
+      // 换人后计划/记录都变了，整页重来最稳
+      const profiles = await fetchProfiles();
+      if (profiles && profiles.length) await openGate(profiles);
+      location.reload();
+      return;
+    }
+    if (decision.skip) {
+      $("sub").textContent = "今天只看电影，不学新句";
+      $("idle").classList.remove("hidden");
+      $("idle").textContent = "下次进来再学";
+      state.enabled = false;
+      return;
+    }
+
+    think(true);
+    const s = await send({
+      type: "START_SESSION",
+      planId,
+      durationMinutes: decision.minutes || null,
+      startMs: state.resumeMs,
+    });
     if (!s || !s.ok) {
       think(false);
       $("sub").textContent = "会话创建失败：" + (s?.error || "");
@@ -1870,6 +2102,12 @@
     }
     state.sessionId = s.data.session_id;
     state.items = s.data.items;
+    state.windowMinutes = decision.minutes || 0;
+    if (s.data.window_start_ms != null && s.data.window_end_ms != null) {
+      state.window = { start: s.data.window_start_ms, end: s.data.window_end_ms };
+      state.windowDone = false;
+      seekToPosition(state.window.start);
+    }
     if (!state.plan) state.plan = { title: s.data.title };
     think(false);
     $("idle").classList.add("hidden");          // 正常播放时只留光球，不再显示倒计时

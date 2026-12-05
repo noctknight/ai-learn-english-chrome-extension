@@ -32,14 +32,44 @@
 
 `every_minutes` 优先于 `count`：按固定间隔覆盖全片，句数由片长决定（100 分钟约 45–50 句）。返回 `plan_id / title / item_count / items`。
 
+### `POST /plans/{plan_id}/start`
+
+```json
+{ "duration_minutes": 20, "start_ms": 305320 }
+```
+
+- `duration_minutes`：家长设定的「今天看多久」（插件给 20/30/45/60/90/120 六档），后端算今天这一段的时间窗，窗口外的句子不触发学习；不传 = 覆盖整部片。
+- `start_ms`：从影片哪个位置开始，不传就用「第一条没学完的句子」（续播）。
+- 返回里带 `window_start_ms / window_end_ms / resume_item_id`，插件据此跳转进度条并到点收尾。窗口只属于这一条会话，不写进计划。
+
+```json
+{ "session_id": 12, "plan_id": 5, "title": "Zootopia",
+  "items": [
+    {"id": 112, "seq": 1, "start_ms": 72000, "end_ms": 75000,
+     "english": "A world where prey were scared of predators.",
+     "chinese": "那時候食草動物懼怕食肉動物",
+     "focus_words": [{"word": "prey", "meaning": "猎物"}, {"word": "predator", "meaning": "食肉动物"}],
+     "best_score": 0, "attempts": 0, "done": false}
+  ],
+  "window_start_ms": 305320, "window_end_ms": 1505320, "resume_item_id": 112 }
+```
+
+### `POST /sessions/{session_id}/window`
+
+```json
+{ "extra_minutes": 15 }
+```
+
+「再看 15 分钟」：把今天的窗口往后延，最多延到计划最后一句 + 1 分钟。返回同上（窗口已更新）。
+
 ### `GET /plans/next?title=…&force_new=false`
 
 打开影片时调用，三种 `mode`：
 
 | mode | 含义 | 附加字段 |
 |---|---|---|
-| `resume` | 这部片还有没学完的句子 | `plan_id`、`profile` |
-| `new` | 已学完或首次，按画像新建 | `plan_id`、`profile`、`note` |
+| `resume` | 这部片还有没学完的句子 | `plan_id`、`profile`、`resume_ms`（上次学到哪）、`pending`（还剩几句） |
+| `new` | 已学完或首次，按画像新建 | `plan_id`、`profile`、`note`、`resume_ms` |
 | `exhausted` | 全片可用句都学过了 | 无 |
 
 ### `GET /plans/match?title=…`
@@ -60,25 +90,6 @@
 ```
 
 `literal` / `movie_note` 只在字面直译会荒唐时出现。
-
-### `POST /plans/{plan_id}/start`
-
-建会话，返回：
-
-```json
-{
-  "session_id": 4,
-  "plan_id": 5,
-  "title": "Zootopia",
-  "items": [
-    {"id": 112, "seq": 1, "start_ms": 72000, "end_ms": 75000,
-     "english": "A world where prey were scared of predators.",
-     "chinese": "那時候食草動物懼怕食肉動物",
-     "focus_words": ["prey", "predator", "scared"],
-     "best_score": 0, "attempts": 0, "done": false}
-  ]
-}
-```
 
 ### 其他
 

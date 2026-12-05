@@ -97,6 +97,13 @@ class NextPlanOut(BaseModel):
     item_count: int
     profile: ProfileOut
     note: str = ""
+    resume_ms: int | None = None  # 上次学到哪（第一条没学完的句子起点），插件据此续播
+    pending: int = 0              # 还有几句没学
+
+
+class SessionStartIn(BaseModel):
+    duration_minutes: int | None = None   # 家长设定的今天看多久（20~120 分钟），None = 不限
+    start_ms: int | None = None           # 从影片哪个位置开始（续播），None = 第一条没学完的句子
 
 
 class SessionStartOut(BaseModel):
@@ -104,6 +111,9 @@ class SessionStartOut(BaseModel):
     plan_id: int
     title: str
     items: list[PlanItemOut]
+    window_start_ms: int | None = None
+    window_end_ms: int | None = None
+    resume_item_id: int | None = None
 
 
 class AttemptResult(BaseModel):

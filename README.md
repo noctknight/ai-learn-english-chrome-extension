@@ -15,6 +15,8 @@
 ## 特性
 
 - **自动排课**：给一个片名，ReAct Agent 自己搜片、找合法字幕、按时间轴均匀选句、给每句生成重点词与难度（CEFR / 雅思 / GRE）。
+- **今天看多久由家长定**：每次进播放页先问一句「今天看多久（20 分钟 ~ 2 小时）」，到点自动暂停收尾；一次只看一段，比一口气看完整部更记得住。
+- **按上次进度续播**：打开同一部片，进度条自动跳到上次没学完的那句，新画面新单词接着学；窗口外的句子不打断观影。
 - **句尾暂停，不掐台词**：电影把这句原声完整放完，停在句尾再开始学；学完自动**跳回句首重放一遍**原声。
 - **先词后句**：3 个重点词各自「示范 → 跟读 → 评分」，再整句跟读，最多两遍，通过即走。
 - **无效跟读拦截**：录音太短、没声音、念了别的句子、只念半句——不记分、不占次数，直接提示重来。
@@ -117,6 +119,7 @@ curl -X POST http://127.0.0.1:8000/plans/generate \
 
 | 步骤 | 插件行为 |
 |---|---|
+| 0 | 进播放页先弹「今天看多久」：确认学习者 + 选 20/30/45/60/90/120 分钟，进度条自动跳到上次学到的位置 |
 | 1 | 「听我读一遍…」朗读英文标准发音 |
 | 2 | 「再听中文意思…」朗读中文释义（优先用片方字幕口径） |
 | 3 | 「请跟读，读完停一下」自动开录，检测到静音 1.4 秒自动停止（最长 20 秒） |
@@ -172,9 +175,10 @@ curl -X POST http://127.0.0.1:8000/plans/generate \
 | 方法 | 路径 | 用途 |
 |---|---|---|
 | `POST` | `/plans/generate` | 生成学习计划（ReAct：搜片 → 下字幕 → 选句 → 重点词） |
-| `GET` | `/plans/next` | 打开影片时决定续学 / 新建 / 已学完 |
+| `GET` | `/plans/next` | 打开影片时决定续学 / 新建 / 已学完，带 `resume_ms`（上次学到哪） |
 | `GET` | `/plans/match` | 按片名匹配已有计划 |
-| `POST` | `/plans/{id}/start` | 创建会话，返回全部句子与进度 |
+| `POST` | `/plans/{id}/start` | 创建会话：`duration_minutes` 定今天这一段的时间窗，返回全部句子与窗口 |
+| `POST` | `/sessions/{id}/window` | 「再看一会儿」：把今天的窗口往后延 |
 | `GET` | `/plans/items/{id}/brief` | 单句学习要点（CEFR / 词汇 / 语法，带缓存） |
 | `POST` | `/sessions/{id}/attempt` | 整句跟读评分（音频 base64） |
 | `POST` | `/sessions/{id}/word` | 单词跟读评分 |
@@ -219,11 +223,12 @@ pip install playwright && playwright install chromium
 python scripts/e2e_extension.py --movie 疯狂动物城
 ```
 
-e2e 依赖本地后端在 8000 端口运行。测试会写库，跑完记得清理：
+e2e 依赖本地后端在 8000 端口运行（`--api` 可以指别的端口）。它会现场建第一个档案，所以库要「没有档案、计划都没归属」才跑得通；写库后跑完记得清理：
 
 ```bash
-sqlite3 data/vocab.db "DELETE FROM learning_memories; DELETE FROM study_events; DELETE FROM study_sessions; \
-UPDATE plan_items SET attempts=0, best_score=0, done=0; UPDATE learning_plans SET status='ready';"
+sqlite3 data/vocab.db "DELETE FROM users; DELETE FROM learning_memories; DELETE FROM study_events; \
+DELETE FROM study_sessions; UPDATE plan_items SET attempts=0, best_score=0, done=0; \
+UPDATE learning_plans SET status='ready', user_id=NULL;"
 ```
 
 ## 文档
@@ -250,11 +255,12 @@ UPDATE plan_items SET attempts=0, best_score=0, done=0; UPDATE learning_plans SE
 
 ## 路线图
 
-五个里程碑，详细任务与验收标准见 **[docs/roadmap.md](docs/roadmap.md)**：
+六个里程碑，详细任务与验收标准见 **[docs/roadmap.md](docs/roadmap.md)**：
 
 | 里程碑 | 内容 |
 |---|---|
 | M0 多学习者档案 | ✅ 已交付：昵称 / 年龄 / 水平自评，计划与记录按档案隔离，首次使用强制建档 |
+| M0.5 今日时长与续播 | ✅ 已交付：进片先定 20 分钟 ~ 2 小时，窗口内教学、到点收尾，下次从断点续播 |
 | M1 多站点 | 抽播放器适配器，支持腾讯视频 / B 站 / YouTube；DRM 平台明确不做 |
 | M2 记忆曲线 | FSRS 管句子与单词复习，`/plans/next` 按 70/30 混入复习句，跨影片复用同一句 |
 | M3 体验与工程债 | 家长周报、多孩子档案、离线模式；合并重复计划、拆 `content.js`、字幕不入库 |

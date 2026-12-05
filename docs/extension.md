@@ -91,6 +91,25 @@ idle ──到句尾──> speaking（示范英文/中文）
 
 `thinking` 接在读释义、匹配片名、评分三处；`host.dataset.orb` 记录当前状态，`window.__coachDebug()` 打印时间轴与状态，页面上派发 `coach-set-orb` 事件可强制切态（截图/调样式用）。面板收起或标签页在后台时不绘制。
 
+## 今天看多久 / 续播 / 到点收尾
+
+每进一个播放页（重建 `content.js` 就会走到 `init()`）都会先弹 `#startGate`：
+
+1. 显示当前学习者、「上次学到 00:42:10 · 还剩 12 句」；
+2. 六档时长（20 / 30 / 45 / 60 / 90 / 120 分钟），默认读 `watchMinutes`；
+3. 「开始看电影」→ `START_SESSION` 带 `durationMinutes` 与 `resumeMs`，后端算出今天这一段 `[window_start, window_end]`；
+4. 「切换学习者」→ 重新弹档案卡片，选完 `location.reload()`（计划、记录都跟着档案变，整页重来最省事）；
+5. 「今天只看电影」→ `state.enabled = false`，不建会话、不打断播放。
+
+拿到窗口后 `seekToPosition(window_start)` 把进度条挪到上次没学完的那句（只往前跳；用户自己拖到更后面就不动它）。头部会多一个 `今天 00:05:05–00:35:05` 的 chip。
+
+`tick()`（250ms）里两道闸门：
+
+- **只在窗口内学习**：`end_ms + offset` 落在 `[start-1s, end]` 之外的句子直接跳过，不打断观影；
+- **到点收尾**：播放超过 `window_end` 且当前没有学习卡 → 暂停 + 语音「今天的份额看完了」+ `#endGate`（「再看 15 分钟」调 `/sessions/{id}/window`，「今天不看了」结束会话并把 `enabled` 关掉）。
+
+拖进度条会按新位置重算 `state.triggered`（后面的句子重新可学、前面 5 秒外的算放过去），所以「拖回去重看」不会把句子永久判死。
+
 ## 本地存储
 
 | key | 内容 |
@@ -100,6 +119,7 @@ idle ──到句尾──> speaking（示范英文/中文）
 | `chrome.storage.local.manual:<planId>` | 手动校准过就锁住自动值 |
 | `chrome.storage.local.coachCollapsed` | 面板是否收起 |
 | `chrome.storage.local.profileId` | 当前学习者档案 id（每次请求带 `X-Profile-Id`） |
+| `chrome.storage.local.watchMinutes` | 上次选的今日时长，下次进来默认选它 |
 
 ## 首次引导与多档案
 

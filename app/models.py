@@ -161,6 +161,9 @@ class StudySession(Base):
     status: Mapped[str] = mapped_column(String(32), default="active")  # active / ended
     ma_session_id: Mapped[str | None] = mapped_column(String(64), nullable=True)  # 方舟 Managed Agents 会话
     watched_ms: Mapped[int] = mapped_column(Integer, default=0)
+    # 今天这一段看电影的时间窗（毫秒，影片时间轴）：只在这个区间里触发学习
+    window_start_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    window_end_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     total_score: Mapped[int] = mapped_column(Integer, default=0)
     passed_items: Mapped[int] = mapped_column(Integer, default=0)
 

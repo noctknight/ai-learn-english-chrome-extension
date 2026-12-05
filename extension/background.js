@@ -61,7 +61,22 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         return sendResponse({ ok: true, data: await apiFetch("/learning/today") });
       }
       if (msg.type === "START_SESSION") {
-        return sendResponse({ ok: true, data: await apiFetch(`/plans/${msg.planId}/start`, { method: "POST" }) });
+        // durationMinutes / startMs：家长设的今日时长 + 续播位置（后端据此算今天的时间窗）
+        return sendResponse({ ok: true, data: await apiFetch(`/plans/${msg.planId}/start`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            duration_minutes: msg.durationMinutes || null,
+            start_ms: msg.startMs == null ? null : Number(msg.startMs),
+          }),
+        }) });
+      }
+      if (msg.type === "EXTEND_WINDOW") {
+        return sendResponse({ ok: true, data: await apiFetch(`/sessions/${msg.sessionId}/window`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ extra_minutes: msg.extraMinutes || 15 }),
+        }) });
       }
       if (msg.type === "SUBMIT_ATTEMPT") {
         // 消息通道是 JSON 序列化，Blob/ArrayBuffer 无法直接传递，content 侧转成 base64

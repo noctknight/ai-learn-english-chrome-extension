@@ -5,6 +5,9 @@
 ## [Unreleased]
 
 ### 新增
+- 今日时长：每次进播放页先弹配置卡（学习者 + 20/30/45/60/90/120 分钟），后端按 `duration_minutes` 算今天这一段的时间窗，窗口外的句子不触发学习。
+- 续播：`/plans/next` 返回 `resume_ms` / `pending`，插件自动把进度条挪到上次没学完的那句。
+- 到点收尾：播到窗口末尾自动暂停 + 收尾卡片，「再看 15 分钟」调 `POST /sessions/{id}/window` 延窗。
 - 多学习者档案：`users` 表加 `age` / `english_level`，新增 `/profiles` CRUD 与 `X-Profile-Id` 请求头隔离；计划、会话、学习记录、记忆全部按档案分开。
 - 插件首次使用强制建档（全屏「先认识一下」卡片：昵称 / 年龄 / 4 档英语水平），多档案时问「今天是谁来学？」；重写设置页管理档案与 API 地址。
 - 排课参考档案：ReAct system prompt 带昵称 / 年龄 / 自评水平 / 目标句长；前 5 次跟读按自评水平起步，之后按表现校准。
@@ -14,6 +17,8 @@
 - `scripts/create_subtitle_agent.py`；`setup.sh` / `setup.ps1` 增加 `--with-agent` / `--with-subtitle-agent` / `--with-agents`（PS：`-WithAgent` 等）。
 
 ### 变更
+- `content.js` 的 `tick()` 在拖动进度条后按新位置重算「已放过去」，拖回去重看不再永久跳过句子。
+- e2e 增加「每次进片弹配置 / 时间窗 chip / 自动续播 / 到点收尾 / 再看 15 分钟」五条断言，假视频按 20 分钟窗口加长。
 - 第一个档案创建时自动认领 `user_id IS NULL` 的历史计划与会话，升级不掉进度。
 - `POST /plans/{id}/start` 增加属主校验：带别的档案的 id 开课返回 404。
 - e2e 支持 `--api` 注入 `apiBase`，可在非 8000 端口的测试库上跑完整流程，并覆盖建档 → 收起 → 显示昵称。

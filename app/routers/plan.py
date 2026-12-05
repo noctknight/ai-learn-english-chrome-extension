@@ -206,12 +206,14 @@ def next_plan(title: str, force_new: bool = False, db: Session = Depends(get_db)
     if plan is None:
         raise HTTPException(status_code=404, detail="这部影片还没有学习计划，请先用 /plans/generate 生成")
 
-    pending = [i for i in plan.items if not i.done]
+    ordered = sorted(plan.items, key=lambda i: i.start_ms)
+    pending = [i for i in ordered if not i.done]
     if pending and not force_new:
         return NextPlanOut(
             mode="resume", plan_id=plan.id, title=plan.title,
             item_count=plan.item_count, profile=profile.to_dict(),
             note=f"上次还剩 {len(pending)} 句没学完，接着来",
+            resume_ms=pending[0].start_ms, pending=len(pending),
         )
 
     # 取时间轴（优先用已下载的字幕文件，避免重复下载）
@@ -311,6 +313,7 @@ def next_plan(title: str, force_new: bool = False, db: Session = Depends(get_db)
     return NextPlanOut(
         mode="new", plan_id=new_plan.id, title=new_plan.title,
         item_count=new_plan.item_count, profile=profile.to_dict(),
+        resume_ms=rows[0]["start_ms"] if rows else None, pending=new_plan.item_count,
         note=f"按{profile.level_label}水平新建 {new_plan.item_count} 句"
              + (f"，含 {len(review_src)} 句复习" if review_src else ""),
     )

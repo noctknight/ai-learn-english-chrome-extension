@@ -2,7 +2,7 @@
 import json
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
 from .. import llm
@@ -13,7 +13,8 @@ from ..learning import validity
 from ..learning.levels import get_brief
 from ..models import LearningMemory, LearningPlan, PlanItem, StudySession, User
 from ..schemas_plan import (
-    AttemptResult, PlanItemOut, SessionEndOut, SessionStartOut, WordAttemptResult,
+    AttemptResult, PlanItemOut, SessionEndOut, SessionStartIn, SessionStartOut,
+    WordAttemptResult,
 )
 from ..worker.local_worker import enqueue_study_event
 
@@ -31,9 +32,16 @@ def _item_out(item: PlanItem) -> PlanItemOut:
 
 
 @router.post("/plans/{plan_id}/start", response_model=SessionStartOut)
-def start_session(plan_id: int, user_id: int | None = None, db: Session = Depends(get_db),
+def start_session(plan_id: int, user_id: int | None = None,
+                  payload: SessionStartIn | None = Body(None),
+                  db: Session = Depends(get_db),
                   profile: User | None = Depends(current_profile)):
-    """创建学习会话，一次性返回计划全部句子与已有进度（插件本地按时间轴触发暂停）。"""
+    """创建学习会话，返回全部句子 + 今天这一段的时间窗（插件按窗口触发暂停）。
+
+    `duration_minutes` 是家长设定的「今天看多久」：窗口从上次没学完的那句开始，
+    到 `start + duration` 截止，窗口外的句子不触发学习。窗口只影响今天这一段，
+    不写进计划本身，明天进来会从新的 resuming 点算。
+    """
     plan = db.get(LearningPlan, plan_id)
     if not plan:
         raise HTTPException(status_code=404, detail="计划不存在")
@@ -41,9 +49,29 @@ def start_session(plan_id: int, user_id: int | None = None, db: Session = Depend
     if profile is not None and plan.user_id != profile.id:
         raise HTTPException(status_code=404, detail="这个计划属于另一个学习者")
 
+    items = sorted(plan.items, key=lambda i: i.start_ms)
+    pending = [i for i in items if not i.done]
+    resume_item = pending[0] if pending else (items[0] if items else None)
+    start_ms = None
+    if payload is not None and payload.start_ms is not None:
+        start_ms = max(0, int(payload.start_ms))
+    elif resume_item is not None:
+        start_ms = resume_item.start_ms
+    else:
+        start_ms = 0
+
+    last_end = items[-1].end_ms if items else start_ms
+    minutes = payload.duration_minutes if payload is not None else None
+    if minutes:
+        end_ms = min(start_ms + max(1, int(minutes)) * 60_000, last_end + 60_000)
+    else:
+        end_ms = last_end + 60_000
+    if end_ms <= start_ms:
+        start_ms, end_ms = 0, last_end + 60_000
+
     # 会话归属跟着计划走：同一台机器上的多个档案，学习记录天然分开
     session = StudySession(user_id=plan.user_id if plan.user_id is not None else user_id,
-                           plan_id=plan.id)
+                           plan_id=plan.id, window_start_ms=start_ms, window_end_ms=end_ms)
     db.add(session)
     plan.status = "learning"
     db.commit()
@@ -53,7 +81,36 @@ def start_session(plan_id: int, user_id: int | None = None, db: Session = Depend
         session_id=session.id,
         plan_id=plan.id,
         title=plan.title,
-        items=[_item_out(i) for i in plan.items],
+        items=[_item_out(i) for i in items],
+        window_start_ms=start_ms,
+        window_end_ms=end_ms,
+        resume_item_id=resume_item.id if resume_item else None,
+    )
+
+
+@router.post("/sessions/{session_id}/window", response_model=SessionStartOut)
+def extend_window(session_id: int, extra_minutes: int = Body(15, embed=True),
+                  db: Session = Depends(get_db)):
+    """「再看一会儿」：把今天的窗口往后延，最多延到计划最后一句。"""
+    session = db.get(StudySession, session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="会话不存在")
+    plan = db.get(LearningPlan, session.plan_id)
+    items = sorted(plan.items, key=lambda i: i.start_ms) if plan else []
+    last_end = items[-1].end_ms if items else (session.window_end_ms or 0)
+    start = session.window_start_ms if session.window_start_ms is not None else 0
+    end = (session.window_end_ms if session.window_end_ms is not None else last_end) + \
+        max(1, int(extra_minutes)) * 60_000
+    session.window_end_ms = min(end, last_end + 60_000)
+    db.commit()
+    return SessionStartOut(
+        session_id=session.id,
+        plan_id=session.plan_id,
+        title=plan.title if plan else "",
+        items=[_item_out(i) for i in items],
+        window_start_ms=start,
+        window_end_ms=session.window_end_ms,
+        resume_item_id=None,
     )
 
 

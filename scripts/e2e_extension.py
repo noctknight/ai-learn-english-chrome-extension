@@ -68,7 +68,12 @@ def main() -> int:
     first = (pending or items)[0]
     # 句尾暂停：seek 到句首前一点再播放，验证整句放完（到句尾）才停
     seek_to = max((first["start_ms"] - 1500) / 1000.0, 0.0)
-    duration = int(max(seek_to + 30, first["end_ms"] / 1000.0 + 10))
+    # 今天这一段按「20 分钟」算：窗口要从 first.start_ms 一直覆盖到 +20 分钟，
+    # 收尾断言要能播到窗口末尾，所以假视频得比窗口长一点
+    watch_minutes = 20
+    window_start = first["start_ms"]
+    window_end = window_start + watch_minutes * 60_000
+    duration = int(max(seek_to + 30, first["end_ms"] / 1000.0 + 10, window_end / 1000.0 + 20))
 
     tmp = Path(tempfile.mkdtemp(prefix="aicoach-e2e-"))
     wav_path = tmp / "media.wav"
@@ -166,7 +171,75 @@ def main() -> int:
             check("建完档案后设置卡片收起", gate == "none", f"display={gate}")
             sub_now = shadow(page, "r.shadowRoot.getElementById('sub').textContent") or ""
             check("面板显示当前学习者", "E2E小朋友" in sub_now, sub_now.strip()[:40])
-        page.wait_for_timeout(5000)
+
+        # 每进一个播放页都要问一次：谁学 + 今天看多久
+        try:
+            page.wait_for_function(
+                "() => { const h = document.getElementById('ai-english-coach-root');"
+                " if (!h || !h.shadowRoot) return false;"
+                " const g = h.shadowRoot.getElementById('startGate');"
+                " return !!g && getComputedStyle(g).display !== 'none'; }",
+                timeout=20000)
+        except Exception:
+            pass
+        start_disp = shadow(page, "getComputedStyle(r.shadowRoot.getElementById('startGate')).display")
+        start_line = shadow(page, "r.shadowRoot.getElementById('startLine').textContent") or ""
+        check("每次进片弹出今日时长配置", start_disp != "none", f"display={start_disp}")
+        check("配置卡显示上次学到哪", "上次学到" in start_line, start_line.strip()[:60])
+        if start_disp != "none":
+            page.evaluate(
+                "() => { const s = document.getElementById('ai-english-coach-root').shadowRoot;"
+                f" s.querySelector('#startDurs button[data-min=\"{watch_minutes}\"]').click();"
+                " s.getElementById('startGo').click(); }"
+            )
+            page.wait_for_timeout(1500)
+        start_disp = shadow(page, "getComputedStyle(r.shadowRoot.getElementById('startGate')).display")
+        check("选完时长配置卡收起", start_disp == "none", f"display={start_disp}")
+
+        win_chip = ""
+        for _ in range(20):
+            page.wait_for_timeout(250)
+            win_chip = shadow(page, "r.shadowRoot.getElementById('sub').textContent") or ""
+            if "今天" in win_chip:
+                break
+        check("面板显示今天这一段的时间窗", "今天" in win_chip and "–" in win_chip,
+              win_chip.strip()[:70])
+
+        # 续播：进度条被挪到上次没学完的那句
+        cur = 0.0
+        for _ in range(20):
+            page.wait_for_timeout(250)
+            cur = page.evaluate("document.getElementById('v').currentTime") or 0.0
+            if abs(cur - window_start / 1000.0) < 5:
+                break
+        check("自动续播到上次学到的位置", abs(cur - window_start / 1000.0) < 5,
+              f"{cur:.1f}s / 上次 {window_start/1000:.1f}s")
+
+        # 到家长设的时长上限：自动暂停 + 弹收尾卡（这时还没有学习卡，不会被挡住）
+        page.evaluate("const v=document.getElementById('v');"
+                      f"v.currentTime={(window_end / 1000.0) - 3}; v.play();")
+        end_disp = "none"
+        for _ in range(30):
+            page.wait_for_timeout(500)
+            end_disp = shadow(page, "getComputedStyle(r.shadowRoot.getElementById('endGate')).display") or "none"
+            if end_disp != "none":
+                break
+        paused_end = page.evaluate("document.getElementById('v').paused")
+        check("到今日时长自动暂停并收尾", end_disp != "none" and paused_end,
+              f"display={end_disp} paused={paused_end}")
+        if end_disp != "none":
+            page.evaluate("document.getElementById('ai-english-coach-root').shadowRoot"
+                          ".getElementById('endMore').click()")
+            page.wait_for_timeout(1200)
+            end_disp = shadow(page, "getComputedStyle(r.shadowRoot.getElementById('endGate')).display")
+            chip_after = shadow(page, "r.shadowRoot.getElementById('sub').textContent") or ""
+            check("再看 15 分钟能延长时间窗", end_disp == "none" and "–" in chip_after,
+                  chip_after.strip()[:70])
+
+        # 回到第一句继续跑学习流程
+        page.evaluate("const v=document.getElementById('v');"
+                      f"v.currentTime={seek_to}; v.play();")
+        page.wait_for_timeout(3000)
 
         title = shadow(page, "r.shadowRoot.getElementById('title').textContent") or ""
         sub = shadow(page, "r.shadowRoot.getElementById('sub').textContent") or ""
