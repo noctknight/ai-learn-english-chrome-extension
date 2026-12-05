@@ -12,6 +12,7 @@
     sessionId: null,
     planId: null,
     offsetMs: 0,
+    offsetManual: false,
     items: [],
     activeItem: null,
     triggered: new Set(),
@@ -1068,6 +1069,7 @@
   };
 
   const setOffset = (delta) => {
+    state.offsetManual = true;
     state.offsetMs = Math.max(-5000, Math.min(5000, (state.offsetMs || 0) + delta));
     $("offVal").textContent = (state.offsetMs > 0 ? "+" : "") + (state.offsetMs / 1000).toFixed(1) + "s";
     setStatus(
@@ -1077,7 +1079,9 @@
       true
     );
     if (state.planId) {
-      try { chrome.storage.local.set({ [`offset:${state.planId}`]: state.offsetMs }); } catch (e) { /* ignore */ }
+      try {
+        chrome.storage.local.set({ [`offset:${state.planId}`]: state.offsetMs, [`manual:${state.planId}`]: 1 });
+      } catch (e) { /* ignore */ }
     }
   };
 
@@ -1107,6 +1111,133 @@
     if (v) v.play().catch(() => {});
   }
 
+  // ---------- 自动字幕对齐 ----------
+  // 思路：播放时盯住画面下方的字幕文本，一旦某句字幕出现，就记下当时的 video.currentTime，
+  // 与这句在学习计划里的 start_ms 相减，多个样本取中位数，就是这部片的字幕偏移。
+  // 找不到字幕（平台没开字幕/结构不认识）就静默放弃，手动按钮照旧可用。
+  const autoCalib = { samples: [], lastScan: 0, lastSeen: "", emptyT: null, applied: false, miss: 0 };
+
+  const normText = (t) => String(t || "").replace(/[\s\p{P}]/gu, "").toLowerCase();
+
+  function zhSim(a, b) {
+    if (!a || !b) return 0;
+    const A = new Set(a.split(""));
+    const B = new Set(b.split(""));
+    let hit = 0;
+    A.forEach((c) => { if (B.has(c)) hit += 1; });
+    return hit / Math.max(A.size, B.size);
+  }
+
+  // 用「时间接近 + 文字相似」双重条件锁定是哪一句，避免繁体/简体差异导致误配
+  function matchCue(text, t) {
+    const n = normText(text);
+    if (n.length < 2) return null;
+    let best = null;
+    let bestScore = 0;
+    for (const it of state.items) {
+      if (Math.abs(t - it.start_ms) > 25000) continue;   // 只在这句附近找
+      const zh = normText(it.chinese);
+      const en = normText(it.english);
+      let score = 0;
+      if (zh && (zh === n || zh.includes(n) || n.includes(zh))) score = 1;
+      else if (zh) score = zhSim(zh, n) * 0.9;
+      if (!score && en && (en === n || en.includes(n) || n.includes(en))) score = 0.95;
+      if (score > bestScore) { bestScore = score; best = it; }
+    }
+    return bestScore >= 0.55 ? best : null;
+  }
+
+  function subtitleHost() {
+    const v = findVideo();
+    if (!v) return null;
+    let el = v;
+    for (let i = 0; i < 3 && el && el.parentElement; i += 1) el = el.parentElement;
+    return el || document.body;
+  }
+
+  // 以视频画面矩形为准判断“这是不是字幕”：在画面下半部、水平不出画面、字号不大、文本短
+  function isCueNode(el, vb) {
+    const t = (el.textContent || "").trim();
+    if (t.length < 2 || t.length > 60) return false;
+    const b = el.getBoundingClientRect();
+    if (!b.width || !b.height) return false;
+    if (b.top < vb.top + vb.height * 0.5) return false;
+    if (b.bottom > vb.bottom + 120) return false;
+    if (b.left < vb.left - 60 || b.right > vb.right + 60) return false;
+    if (b.height > 90) return false;
+    const fs = parseFloat(getComputedStyle(el).fontSize) || 16;
+    return fs <= 36;
+  }
+
+  function currentCueText() {
+    const v = findVideo();
+    if (!v) return "";
+    const vb = v.getBoundingClientRect();
+    if (vb.width < 200 || vb.height < 120) return "";
+    const host = subtitleHost() || document.body;
+
+    // 先按常见类名找，找不到再退回扫描画面附近的 div/span
+    const named = Array.from(host.querySelectorAll(
+      '[class*="subtitle"],[class*="Subtitle"],[class*="caption"],[class*="Caption"]'
+    ));
+    for (const el of named) {
+      if (el.children.length) continue;
+      if (isCueNode(el, vb)) return (el.textContent || "").trim();
+    }
+    const nodes = Array.from(host.querySelectorAll("div,span,p")).slice(0, 400);
+    let best = "";
+    for (const el of nodes) {
+      if (el.children.length) continue;
+      if (!isCueNode(el, vb)) continue;
+      const t = (el.textContent || "").trim();
+      if (t.length > best.length) best = t;
+    }
+    return best;
+  }
+
+  function scanSubtitle() {
+    if (!state.items.length || !state.planId) return;
+    // 一直找不到字幕就把扫描频率降到 2s 一次，别白烧 CPU
+    if (Date.now() - autoCalib.lastScan < (autoCalib.miss > 20 ? 2000 : 250)) return;
+    autoCalib.lastScan = Date.now();
+    const v = findVideo();
+    if (!v || v.paused) return;
+
+    const text = currentCueText();
+    const tNow = v.currentTime * 1000;
+    if (!text) { autoCalib.emptyT = tNow; autoCalib.miss += 1; return; }   // 记下“这一刻还没字幕”，用来插值
+    autoCalib.miss = 0;
+    if (text === autoCalib.lastSeen) return;
+    autoCalib.lastSeen = text;
+
+    // 字幕真正出现的时刻在两轮扫描之间，取「上次空 → 本次有」的中点，误差降到 ±125ms
+    const appearAt = autoCalib.emptyT != null && tNow - autoCalib.emptyT > 0 && tNow - autoCalib.emptyT <= 1200
+      ? (autoCalib.emptyT + tNow) / 2
+      : tNow;
+    autoCalib.emptyT = null;
+
+    const item = matchCue(text, tNow);
+    if (!item) return;
+    const delta = appearAt - item.start_ms;
+    if (Math.abs(delta) > 8000) return;
+    autoCalib.samples.push(delta);
+    if (autoCalib.samples.length > 12) autoCalib.samples.shift();
+    applyAutoOffset();
+  }
+
+  function applyAutoOffset() {
+    if (state.offsetManual || !state.planId || autoCalib.samples.length < 3) return;
+    const arr = autoCalib.samples.slice().sort((a, b) => a - b);
+    const median = arr[Math.floor(arr.length / 2)];
+    if (Math.abs(median) < 700) return;                  // 差得不多就别折腾
+    const value = Math.max(-5000, Math.min(5000, Math.round(median / 100) * 100));
+    if (Math.abs(value - state.offsetMs) < 200) return;        // 抖动小于 0.2s 就别改了
+    state.offsetMs = value;
+    $("offVal").textContent = (value > 0 ? "+" : "") + (value / 1000).toFixed(1) + "s";
+    try { chrome.storage.local.set({ [`offset:${state.planId}`]: value }); } catch (e) { /* ignore */ }
+    setStatus(`已按字幕自动校准 ${value > 0 ? "+" : ""}${(value / 1000).toFixed(1)}s（${arr.length} 句样本）`, true);
+  }
+
   // ---------- 时间轴触发 ----------
   function tick() {
     const v = findVideo();
@@ -1119,6 +1250,7 @@
     const prev = state.lastT == null ? t : state.lastT;
     state.lastT = t;
     const jumped = Math.abs(t - prev) > 2000;   // 拖动进度条，不当作“跨过句尾”
+    scanSubtitle();                             // 顺手采一条字幕样本，用于自动校准
 
     const fire = (item) => {
       state.triggered.add(item.id);
@@ -1142,6 +1274,8 @@
         videos: document.querySelectorAll("video").length,
         items: state.items.length, active: state.activeItem && state.activeItem.id,
         next: next && next.id, paused: v.paused,
+        offset: Math.round((state.offsetMs || 0) / 100) / 10,
+        calib: autoCalib.samples.length, calibManual: state.offsetManual,
       });
     }
 
@@ -1273,8 +1407,11 @@
     state.planId = planId;
     try {
       const key = `offset:${planId}`;
-      const stored = await chrome.storage.local.get(key);
+      const stored = await chrome.storage.local.get([key, `manual:${planId}`]);
       state.offsetMs = Number(stored[key] || 0) || 0;
+      state.offsetManual = Boolean(stored[`manual:${planId}`]);
+      autoCalib.samples = [];
+      autoCalib.lastSeen = "";
     } catch (e) {
       state.offsetMs = 0;
     }
