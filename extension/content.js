@@ -1318,9 +1318,20 @@
       state.lastHint = Date.now();
       const off = state.offsetMs || 0;
       const next = state.items.find((i) => !i.done && !state.triggered.has(i.id));
-      $("idle").textContent = next
-        ? `下一句 ${fmt(next.start_ms)} · 还剩 ${Math.max(0, Math.round(((next.end_ms || next.start_ms) + off - t) / 1000))} 秒`
-        : "这部片的句子都学过了";
+      if (!next) {
+        $("idle").textContent = "这部片的句子都学过了";
+      } else {
+        // 倒计时必须和左边那个时间对得上：还没到句首就算“多久开始”，已经在句内就算“多久后暂停”
+        const startAt = next.start_ms + off;
+        const endAt = (next.end_ms || next.start_ms) + off;
+        if (t < startAt) {
+          $("idle").textContent =
+            `下一句 ${fmt(startAt)} · 还有 ${Math.max(0, Math.ceil((startAt - t) / 1000))} 秒开始`;
+        } else {
+          $("idle").textContent =
+            `这句在说 · ${Math.max(0, Math.ceil((endAt - t) / 1000))} 秒后暂停`;
+        }
+      }
       host.dataset.debug = JSON.stringify({
         t: Math.round(t / 1000), prev: Math.round(prev / 1000), jumped,
         videos: document.querySelectorAll("video").length,
