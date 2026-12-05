@@ -30,6 +30,7 @@
     window: null,            // {start, end} 今天这一段的时间窗（影片毫秒）
     windowMinutes: 0,
     windowDone: false,
+    gateCanceled: false,     // 用户在选人卡片上点了「先不选 / 今天先不学」
   };
 
   const send = (msg) => new Promise((resolve) => chrome.runtime.sendMessage(msg, resolve));
@@ -369,6 +370,7 @@
         <div class="gateFoot">
           <button id="gateManage">管理多个学习者</button>
           <button id="gateRefresh">刷新</button>
+          <button id="gateClose">先不选</button>
         </div>
       </div>
     </div>
@@ -721,8 +723,14 @@
   }
 
   shadow.addEventListener("click", (e) => {
-    const el = e.target && e.target.closest && e.target.closest("[data-retry],[data-reload]");
+    const el = e.target && e.target.closest && e.target.closest("[data-retry],[data-reload],[data-setup]");
     if (!el) return;
+    if (el.dataset.setup) {                           // 取消过的人想学时再点回来
+      state.gateCanceled = false;
+      state.enabled = true;
+      ensureProfile().then((picked) => { if (picked) init(); });
+      return;
+    }
     if (el.dataset.reload) { init(); return; }        // 刷新键：重读片名、重新匹配
     const input = shadow.getElementById("titleFix");
     const v = input && input.value.trim();
@@ -1772,6 +1780,27 @@
       let items = profiles.slice();
       let creating = items.length === 0;
 
+      // 选人卡片不能把人困住：按钮 / Esc / 点卡片外面都能退出
+      const close = (picked) => {
+        gate.classList.add("hidden");
+        document.removeEventListener("keydown", onKey, true);
+        gate.removeEventListener("mousedown", onBackdrop);
+        resolve(picked || null);
+      };
+      const onKey = (e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          close(null);
+        }
+      };
+      const onBackdrop = (e) => {
+        if (e.target === gate) close(null);
+      };
+      $("gateClose").textContent = items.length ? "先不选" : "今天先不学";
+      $("gateClose").onclick = () => close(null);
+      document.addEventListener("keydown", onKey, true);
+      gate.addEventListener("mousedown", onBackdrop);
+
       const setCreating = (on) => {
         creating = on;
         formEl.style.display = on ? "" : "none";
@@ -1790,8 +1819,7 @@
             const pid = Number(btn.dataset.pid);
             await send({ type: "PROFILE_SELECT", profileId: pid });
             const picked = items.find((x) => x.id === pid);
-            gate.classList.add("hidden");
-            resolve(picked || null);
+            close(picked);
           });
         });
       };
@@ -1837,8 +1865,7 @@
         submit.textContent = "创建并开始";
         if (!r || !r.ok) { $("gateErr").textContent = (r && r.error) || "创建失败，稍后再试"; return; }
         await send({ type: "PROFILE_SELECT", profileId: r.data.id });
-        gate.classList.add("hidden");
-        resolve(r.data);
+        close(r.data);
       };
     });
   }
@@ -1951,17 +1978,36 @@
   async function ensureProfile() {
     const profiles = await fetchProfiles();
     if (profiles === null) return null;          // 后端不可用，交给后面的离线提示
-    if (!profiles.length) return openGate([]);   // 首次使用：必须建一个
+    if (!profiles.length) {
+      const made = await openGate([]);           // 首次使用：默认要求建一个
+      if (!made) state.gateCanceled = true;
+      return made || null;
+    }
     const cur = await send({ type: "PROFILE_CURRENT" });
     const pid = Number(cur?.data?.profileId || 0);
     const hit = profiles.find((x) => x.id === pid);
-    return hit || openGate(profiles);
+    if (hit) return hit;
+    const picked = await openGate(profiles);
+    if (!picked) state.gateCanceled = true;
+    return picked || null;
   }
 
   async function init(overrideTitle) {
     layout();
     state.activeProfile = await ensureProfile();
     const override = (overrideTitle && String(overrideTitle).trim()) || "";
+    if (!state.activeProfile && state.gateCanceled) {
+      // 用户选择先不选：页面别锁死，学习让位，想学时一键回来
+      think(false);
+      state.enabled = false;
+      $("title").textContent = "跟读教练";
+      $("sub").textContent = "还没选学习者，本页不学";
+      $("idle").classList.remove("hidden");
+      $("idle").innerHTML =
+        '选一个学习者才开始记录进度：' +
+        '<div class="fixRow"><button class="primary" data-setup="1">选学习者</button></div>';
+      return;
+    }
     $("idle").classList.remove("hidden");
     if (!override) {
       $("sub").textContent = "正在读取片名…";
@@ -2066,20 +2112,25 @@
       const st = await chrome.storage.local.get(["watchMinutes"]);
       lastMinutes = Number(st.watchMinutes) || 30;
     } catch (e) { /* ignore */ }
-    const decision = (await openStartCard({
+    const cardArgs = () => ({
       profile: state.activeProfile,
       resumeMs: state.resumeMs,
       pending: state.resumePending,
       minutes: lastMinutes,
-    })) || {};
+    });
+    let decision = (await openStartCard(cardArgs())) || {};
 
-    if (decision.switch) {
-      // 换人后计划/记录都变了，整页重来最稳
+    // 点「切换学习者」→ 选人卡 → 选了就重载页面；点「先不选」就退回时长卡片，可以反复来回
+    while (decision.switch) {
       const profiles = await fetchProfiles();
-      if (profiles && profiles.length) await openGate(profiles);
-      location.reload();
-      return;
+      const picked = profiles && profiles.length ? await openGate(profiles) : null;
+      if (picked) {
+        location.reload();
+        return;
+      }
+      decision = (await openStartCard(cardArgs())) || {};
     }
+
     if (decision.skip) {
       $("sub").textContent = "今天只看电影，不学新句";
       $("idle").classList.remove("hidden");
