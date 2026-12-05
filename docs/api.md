@@ -1,0 +1,157 @@
+# API
+
+- Base URL：`http://127.0.0.1:8000`
+- 交互式文档：`/docs`（Swagger）、`/redoc`
+- 数据格式：JSON；音频以 **base64 字符串** 放在 JSON 里，不传 `multipart`
+- 认证：无（仅监听本机，CORS 全开给插件用）
+
+## 错误约定
+
+| 情况 | 返回 |
+|---|---|
+| 参数不合法 | `422`，FastAPI 默认结构 |
+| 资源不存在 | `404` + `{"detail": "..."}` |
+| 模型不可用 / 超时 | `503` + `{"detail": "..."}`，插件提示「点重读再试」 |
+| 会话不存在 | 试图补建：`attempt` / `word` 会按 `plan_item_id` 恢复会话，并在响应里带新的 `session_id` |
+
+## 计划
+
+### `POST /plans/generate`
+
+```json
+{
+  "movie": "疯狂动物城",
+  "every_minutes": 2,
+  "count": 12,
+  "age_group": "kid",
+  "enrich": true,
+  "user_id": null
+}
+```
+
+`every_minutes` 优先于 `count`：按固定间隔覆盖全片，句数由片长决定（100 分钟约 45–50 句）。返回 `plan_id / title / item_count / items`。
+
+### `GET /plans/next?title=…&force_new=false`
+
+打开影片时调用，三种 `mode`：
+
+| mode | 含义 | 附加字段 |
+|---|---|---|
+| `resume` | 这部片还有没学完的句子 | `plan_id`、`profile` |
+| `new` | 已学完或首次，按画像新建 | `plan_id`、`profile`、`note` |
+| `exhausted` | 全片可用句都学过了 | 无 |
+
+### `GET /plans/match?title=…`
+
+按片名模糊匹配历史计划，返回 `{"matched": true, "plan_id": 5, "title": "Zootopia", "item_count": 38}` 或 `{"matched": false}`。
+
+### `GET /plans/items/{item_id}/brief`
+
+单句学习要点，带缓存（`sentence_briefs`）：
+
+```json
+{
+  "cefr": "B1", "ielts": "5.0-6.0", "gre_words": [],
+  "words": [{"word": "prey", "meaning": "猎物"}],
+  "grammar": [{"point": "where 从句", "explain": "…"}],
+  "literal": null, "movie_note": null
+}
+```
+
+`literal` / `movie_note` 只在字面直译会荒唐时出现。
+
+### `POST /plans/{plan_id}/start`
+
+建会话，返回：
+
+```json
+{
+  "session_id": 4,
+  "plan_id": 5,
+  "title": "Zootopia",
+  "items": [
+    {"id": 112, "seq": 1, "start_ms": 72000, "end_ms": 75000,
+     "english": "A world where prey were scared of predators.",
+     "chinese": "那時候食草動物懼怕食肉動物",
+     "focus_words": ["prey", "predator", "scared"],
+     "best_score": 0, "attempts": 0, "done": false}
+  ]
+}
+```
+
+### 其他
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/plans` | 计划列表 |
+| `GET` | `/plans/{id}` | 单个计划（含全部句子） |
+
+## 会话与评分
+
+### `POST /sessions/{session_id}/attempt`
+
+整句跟读：
+
+```json
+{
+  "plan_item_id": 112,
+  "study_ms": 3400,
+  "voiced_ratio": 0.72,
+  "audio_base64": "UklGR..."
+}
+```
+
+响应（`AttemptResult`）：
+
+```json
+{
+  "score": 83, "grade": "good", "passed": true,
+  "accuracy": 88, "fluency": 80, "pronunciation": 82, "prosody": 78,
+  "invalid": false, "invalid_reason": null,
+  "recognized": "a world where prey were scared of predators",
+  "corrections": [{"type": "pronunciation", "detail": "prey 读成 /preɪ/ 更准", "tip": "…"}],
+  "overall_feedback": "…",
+  "session_id": 4
+}
+```
+
+- `invalid=true` 表示这次不算一次跟读（没念完、念错句、全是杂音），`invalid_reason` 可能是 `not_finished` / `wrong_sentence` / `noise`。
+- `session_id` 是「会话自愈」后可能变化的新 id，插件应写回本地。
+- `end` 对已清理的会话返回零值而不是 404。
+
+### `POST /sessions/{session_id}/word`
+
+单词跟读，字段同上，额外带 `"word": "prey"`；返回 `score / passed / session_id` 与发音建议。
+
+### `POST /sessions/{session_id}/end`
+
+结束会话，返回本次 `attempts / passed / avg_score / study_ms`。
+
+## 学习画像与记录
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/learning/profile` | 当前水平、目标词数区间、均分、建议间隔 |
+| `GET` | `/learning/today` | 今日句数、均分、耗时 |
+| `GET` | `/learning/history?plan_id=&limit=20` | 最近交互（面板「学习记录」） |
+| `GET` | `/learning/memories?plan_id=&limit=20` | 学习记忆明细 |
+
+## 早期 API（保留）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `POST` | `/analysis/line` | 台词拆词、难度、语法点 |
+| `POST` | `/learning/speech` | 单段语音的发音/释义/完整性判断 |
+| `POST` | `/users` · `GET /users/{id}` | 用户 |
+| `GET` | `/words` · `/words/{id}` | 词库 |
+| `GET` | `/users/{id}/reviews/due` | SRS 到期复习 |
+| `GET` | `/users/{id}/words` | 词状态列表 |
+| `POST` | `/users/{id}/learning/records` | 批量记录学习结果 |
+| `GET` | `/users/{id}/stats` | 统计 |
+
+## 健康检查
+
+```bash
+curl -s http://127.0.0.1:8000/health
+# {"status":"ok","chat_model":"…","audio_model":"…","worker_pending":0,"worker_processed":0}
+```

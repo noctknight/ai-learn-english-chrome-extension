@@ -1,0 +1,108 @@
+# Chrome 插件
+
+Manifest V3，只注入爱奇艺播放页（`*://*.iqiyi.com/*`）。全部 UI 挂在 Shadow DOM 里，不和页面样式打架。
+
+```
+extension/
+├── manifest.json    # 权限、注入点、options 页
+├── content.js       # 主体：面板、时间轴触发、朗读、录音、评分、光球（IIFE）
+├── background.js    # service worker：所有后端请求的代理（带重试）
+├── panel.css        # 少量基础样式（主要样式在 content.js 的 shadow <style> 内）
+├── options.html/js  # 设置后端地址（chrome.storage.sync.apiBase）
+```
+
+## 通信
+
+content script 不能跨域直连 `127.0.0.1`，所有请求走 `chrome.runtime.sendMessage`，由 background 发起 fetch：
+
+| 消息 | 后端 |
+|---|---|
+| `NEXT_PLAN` / `MATCH_PLAN` | `GET /plans/next` · `/plans/match` |
+| `START_SESSION` / `END_SESSION` | `POST /plans/{id}/start` · `/sessions/{id}/end` |
+| `BRIEF` | `GET /plans/items/{id}/brief` |
+| `SUBMIT_ATTEMPT` / `SUBMIT_WORD` | `POST /sessions/{id}/attempt` · `/word` |
+| `HISTORY` / `TODAY` / `HEALTH` | `/learning/history` · `/learning/today` · `/health` |
+
+## 生命周期
+
+1. `document_idle` 注入 → 建 `host` + `attachShadow` → 渲染面板 → `init()`。
+2. `init()` 先 `waitForTitle()`：等 `video.readyState >= 2` 且 `videoWidth > 0`（画面真的出帧）才读标题，最多 8–12 秒；同时过滤「正版视频 / 立即播放 / 免费观看 / 爱奇艺」这类营销词。
+3. 成功后 `layout()` 把 `<video>` 压到 `100vw - 面板宽`，面板独占右侧，两者不重叠；面板宽度 `clamp(380px, 34vw, 720px)`，底部留 76px 给播放器控制条。
+4. `tick()` 每 250ms 检查时间轴。
+
+## 暂停时机
+
+**句尾暂停**，不是句首：
+
+```js
+const endAt = item.end_ms + (state.offsetMs || 0) + 350;   // TAIL_MS=350 留尾音
+```
+
+跨过 `endAt`（或加载完成后落在 `endAt ~ endAt+1200` 窗口内）就 `pause()`、展开面板、开始学习。台词完整放完，不会拦腰截断。补触发窗口 15 秒，超出就把这句标成 `triggered` 跳过，避免堵住后面的句子。
+
+学完一句后 `replayLine(item)` 跳回 `start_ms - 300ms` 重放原声；这句已在 `triggered` 里，不会再触发学习。
+
+## 字幕偏移与自动校准
+
+`state.offsetMs` 是「字幕时间轴 − 画面时间」的偏移，来源三种：
+
+1. 手动：面板「提前 0.5s / 延后 0.5s」，写入 `offset:<planId>` + `manual:<planId>=1`，此后自动校准不再覆盖。
+2. 自动：播放中每 250ms 扫画面下半部的短文本（先找 `[class*=subtitle|caption]`，找不到再扫 400 个 div/span，用 `isCueNode` 按 video rect 判位置）；字幕文本变化时记下 `video.currentTime`，与匹配到的句子 `start_ms` 相减得样本。
+3. 「上次空 → 本次有」取中点，把误差压到 ±125ms；攒 3 个样本取中位数，`|median| ≥ 700ms` 且与现值差 `≥ 200ms` 才写入。
+
+找不到字幕就退避到 2 秒一扫，静默放弃，不影响手动校准。
+
+## 录音
+
+- `getUserMedia({audio: {echoCancellation, noiseSuppression, autoGainControl}})` → `AudioContext`（16kHz）+ `ScriptProcessor` 收 PCM。
+- 能量门限检测说话，**静音 1.4 秒**自动停止，最长 **20 秒**；低于 0.6 秒或全程无声直接判无效，不送模型。
+- PCM 转 16-bit WAV，读成 base64 交给 background。
+- 录音期间光球切 `listening`，用实时 RMS 驱动双纽线大小。
+
+## 朗读
+
+浏览器 `speechSynthesis`，`pickVoice()` 按优先级挑：英文 `Samantha / Ava / Allison / Alex / Google US English`，中文 `Tingting / Meijia / Google 普通话`；没有对应语种 voice 就直接跳过（不硬用错误音色读英文）。
+
+`speak()` 在 `finish` 时按句末标点补静默（句号 320ms、其他 200ms），避免两句连读糊在一起；`speaking` 态的音量包络由 90ms 定时器合成，因为 TTS 的声音拿不到。
+
+## 一次循环的状态机
+
+```
+idle ──到句尾──> speaking（示范英文/中文）
+                     │
+                     ├─> listening（录音）──> thinking（评分）
+                     │        ↑                    │
+                     │        └── 无效/未过 ───────┘（最多两遍，无效不占次数）
+                     └─> 通过 ─> 播「继续欣赏电影吧」─> 收起面板 ─> 回放原声 ─> idle
+```
+
+调度上用 `cycleToken` 做取消：用户点「跳过」、切集、面板收起时 token 变化，旧的 `await` 链条自然退出，不会有两个循环同时说话。
+
+## 光球（canvas 粒子）
+
+160 个粒子分三层（外壳 / 内层薄雾 / 游离亮点），几何按 62 单位坐标系写，画布分辨率按实际像素重设（`ResizeObserver` + DPR），所以放大不发虚。宽度占面板 52%，学习卡片展开时（`.shell.busy`）收到 30%。
+
+| 模式 | 动效 |
+|---|---|
+| `idle` | 环状粒子极慢自转 + 外圈扫描弧带前导点（约 12s 一圈） |
+| `thinking` | 粒子排成环，亮光头带指数衰减尾迹顺时针流动（约 3.7s 一圈）+ 淡导轨 |
+| `speaking` | 粒子随包络外鼓、脉冲环 |
+| `listening` | 双纽线 ∞，A 随 RMS 变大 |
+
+`thinking` 接在读释义、匹配片名、评分三处；`host.dataset.orb` 记录当前状态，`window.__coachDebug()` 打印时间轴与状态，页面上派发 `coach-set-orb` 事件可强制切态（截图/调样式用）。面板收起或标签页在后台时不绘制。
+
+## 本地存储
+
+| key | 内容 |
+|---|---|
+| `chrome.storage.sync.apiBase` | 后端地址，默认 `http://127.0.0.1:8000` |
+| `chrome.storage.local.offset:<planId>` | 该片字幕偏移（ms） |
+| `chrome.storage.local.manual:<planId>` | 手动校准过就锁住自动值 |
+| `chrome.storage.local.coachCollapsed` | 面板是否收起 |
+
+## 权限
+
+- `storage`、`activeTab`
+- host：`*://*.iqiyi.com/*`、`http://127.0.0.1/*`、`http://localhost/*`
+
+插件没有执行系统命令的能力，所以后端要自己起（或用 `scripts/service.sh` 常驻）。

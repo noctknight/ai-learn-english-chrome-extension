@@ -1,0 +1,85 @@
+# 配置
+
+所有后端配置从 `.env` 读取，前缀统一 `VOCAB_`。模板见 `.env.example`。
+
+```bash
+cp .env.example .env
+```
+
+## 变量表
+
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| `VOCAB_DATABASE_URL` | `sqlite:///./data/vocab.db` | SQLAlchemy 连接串，默认 SQLite |
+| `VOCAB_DATA_DIR` | `./data` | 运行时数据目录（事件流水等） |
+| `VOCAB_LLM_BASE_URL` | `https://ark.cn-beijing.volces.com/api/v3` | 方舟 OpenAI 兼容入口 |
+| `VOCAB_LLM_API_KEY` | 空 | **必填**，方舟 API Key |
+| `VOCAB_LLM_TIMEOUT_SECONDS` | `120` | 单次文本请求超时 |
+| `VOCAB_CHAT_MODEL` | `deepseek-v4-1-flash-261017` | 计划 ReAct、台词分析、主对话 |
+| `VOCAB_AUDIO_MODEL` | `doubao-seed-2-1-lite-260915` | 跟读转写与发音判断（音频模态） |
+| `VOCAB_AGENT_ID` | 空 | Managed Agents 教练 agent id；留空则跳过 MA 决策 |
+| `VOCAB_AGENT_ENV_ID` | 空 | MA 会话必需的环境 id（云沙箱） |
+| `VOCAB_AGENT_TIMEOUT_SECONDS` | `45` | 单轮 MA 超时（含沙箱冷启动） |
+| `VOCAB_PASS_SCORE` | `70` | 通过线（0–100） |
+| `VOCAB_SUBTITLE_API_BASE` | `https://api.thesubtitledb.org` | 字幕公开 API |
+| `VOCAB_SUBTITLE_DIR` | `./subtitles` | 字幕缓存目录 |
+| `VOCAB_WORKER_ENABLED` | `true` | 学习事件异步落盘到 `data/events/` |
+| `VOCAB_TTS_MODEL` / `VOCAB_TTS_VOICE` / `VOCAB_TTS_FORMAT` | `doubao-seed-tts` / `zh_female_vv_uranus_bigtts` / `mp3` | 预留字段；当前账号 `/audio/speech` 不可用，实际 TTS 在插件里用浏览器语音合成 |
+
+## 模型分工
+
+| 用途 | 模型 | 备注 |
+|---|---|---|
+| 计划 ReAct、单句难度、台词分析 | `VOCAB_CHAT_MODEL` | 文本，`/chat/completions` |
+| 跟读转写、发音/释义/完整性 | `VOCAB_AUDIO_MODEL` | 音频，`/chat/completions` + `input_audio`，调用时 `thinking: disabled` 提速 |
+| 教学决策 | 方舟 Managed Agents | `POST /agents`、`/sessions`、`/events` |
+| 朗读 | 浏览器 `speechSynthesis` | 音色取决于系统 voice |
+
+## Managed Agents（可选）
+
+```bash
+./.venv/bin/python scripts/create_agent.py          # 创建 agent + 云沙箱，写回 .env
+./.venv/bin/python scripts/create_agent.py --show   # 查看当前 agent / env
+```
+
+创建后重启后端让新 `VOCAB_AGENT_ID` 生效。留空也能用：直接走纯音频打分，只是少了「补词/重来/过关」的教学决策。
+
+## 后端常驻（macOS launchd）
+
+```bash
+./scripts/service.sh install     # 安装并启动，写入 ~/Library/LaunchAgents/com.aienglish.coach.plist
+./scripts/service.sh status      # 状态 + /health
+./scripts/service.sh restart     # 改完代码重启
+./scripts/service.sh stop        # 改代码前先停，避免 KeepAlive 拉回旧进程
+./scripts/service.sh uninstall   # 卸载
+```
+
+日志：`/tmp/ai-coach.log`。
+
+> 某些环境（尤其是被托管/沙箱化的 shell）里 `launchctl bootstrap` 会报 `I/O error 5`，因为当前会话拿不到 GUI domain。此时改用前台启动：`nohup ./.venv/bin/python -m uvicorn app.main:app --port 8000 &`，或在自己登录的终端里跑 `service.sh install`。
+
+## 端口
+
+默认 `8000`。改端口要同时改：
+
+1. `./scripts/dev.sh 8100`（或 `service.sh` 里 `PORT=8100`）
+2. 插件选项页的 API 地址（`chrome.storage.sync.apiBase`）
+
+## 插件选项
+
+`chrome://extensions` → 插件详情 → 扩展程序选项：
+
+- **API 地址**：默认 `http://127.0.0.1:8000`，改端口/换机器时改这里。
+
+## 数据与清理
+
+- 数据库：`data/vocab.db`（`.gitignore`，不入库）
+- 事件流水：`data/events/*.jsonl`
+- 字幕缓存：`subtitles/*.srt`
+
+重置学习进度（保留计划与释义缓存）：
+
+```bash
+sqlite3 data/vocab.db "DELETE FROM learning_memories; DELETE FROM study_events; DELETE FROM study_sessions; \
+UPDATE plan_items SET attempts=0, best_score=0, done=0; UPDATE learning_plans SET status='ready';"
+```
