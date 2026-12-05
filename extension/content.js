@@ -709,6 +709,9 @@
     layout();
     const title = guessTitle();
     $("sub").textContent = "正在读取你的学习记录…";
+    const slowHint = setTimeout(() => {
+      $("sub").textContent = "还在匹配计划，新片要现场生成，最多约 1 分钟…";
+    }, 6000);
 
     let planId = null;
     const next = await send({ type: "NEXT_PLAN", title });
@@ -721,17 +724,41 @@
         `<span class="chip">${state.profile.level_label}</span>` +
         `目标 ${state.profile.target_words[0]}-${state.profile.target_words[1]} 词 · ` +
         `均分 ${state.profile.avg_score}`;
+    } else if (!next || !next.ok) {
+      // 请求本身失败：区分“后端没跑”和“接口/模型报错”，别再一律说连不上
+      const why = String(next?.error || "");
+      const offline = /Failed to fetch|NetworkError|ECONNREFUSED|ERR_|fetch failed/i.test(why);
+      $("title").textContent = title || "跟读教练";
+      $("sub").textContent = offline
+        ? "连不上本地服务 127.0.0.1:8000"
+        : "计划接口报错：" + why.slice(0, 80);
+      clearTimeout(slowHint);
+      $("idle").textContent = offline
+        ? "先启动后端：cd ~/git/ai-learning-api && ./scripts/dev.sh"
+        : "多半是生成计划时模型请求超时或失败，等一会儿重试一次";
+      return;
+    } else if (next.data.mode === "exhausted") {
+      $("title").textContent = title || "跟读教练";
+      $("sub").textContent = "这部片的学习计划已经全部学完";
+      clearTimeout(slowHint);
+      $("idle").textContent = "换一部片，或重新生成一份新计划";
+      return;
     } else {
       const m = await send({ type: "MATCH_PLAN", title });
       if (!m || !m.ok || !m.data.matched) {
         $("title").textContent = title || "跟读教练";
-        $("sub").textContent = m?.ok ? "这部片还没有学习计划" : "连不上本地服务，检查后端是否在跑";
+        $("sub").textContent = m && m.ok
+          ? "这部片还没有学习计划"
+          : "计划查询失败：" + String(m?.error || "").slice(0, 60);
+        clearTimeout(slowHint);
         $("idle").textContent = "先在本地生成这部片的学习计划，再回来播放";
         return;
       }
       planId = m.data.plan_id;
       state.plan = { title: m.data.title };
     }
+
+    clearTimeout(slowHint);
 
     const s = await send({ type: "START_SESSION", planId });
     if (!s || !s.ok) {
