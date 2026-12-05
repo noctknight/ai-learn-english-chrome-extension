@@ -149,6 +149,13 @@ def main() -> int:
         check("面板占满右侧区域", rect.get("width", 0) >= 340 and rect.get("x", 0) > 300,
               f"x={round(rect.get('x', 0))} w={round(rect.get('width', 0))}")
 
+        vw = page.evaluate("window.innerWidth") or 0
+        vbox = json.loads(page.evaluate(
+            "JSON.stringify(document.getElementById('v').getBoundingClientRect())"))
+        room = rect.get("x", 0) - vbox.get("width", 0)
+        check("画面缩到左侧、与面板互不遮挡", vbox.get("width", 0) <= vw - rect.get("width", 0) - 12,
+              f"video={round(vbox.get('width', 0))} panel={round(rect.get('width', 0))} 间隙={round(room)}")
+
         js = "e => document.getElementById('ai-english-coach-root').shadowRoot"
         page.evaluate(js + ".getElementById('toggle').click()")
         page.wait_for_timeout(400)

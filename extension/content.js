@@ -53,7 +53,7 @@
     <style>
       :host { all: initial; }
       .shell {
-        position: fixed; top: 12px; bottom: 12px; z-index: 2147483600;
+        position: fixed; top: 12px; bottom: 76px; z-index: 2147483600;
         visibility: hidden;
         box-sizing: border-box; left: auto; right: 12px;
         width: min(608px, calc(100vw - 24px));
@@ -187,45 +187,68 @@
 
   const $ = (id) => shadow.getElementById(id);
 
-  // ---------- 位置：贴着视频真实画面（去掉黑边），优先占右侧留白 ----------
-  function videoContentRect(v) {
-    const r = v.getBoundingClientRect();
-    const w = v.videoWidth || 0;
-    const h = v.videoHeight || 0;
-    if (!w || !h || !r.width || !r.height) return null;
-    const scale = Math.min(r.width / w, r.height / h);
-    const cw = w * scale;
-    const ch = h * scale;
-    const left = r.left + (r.width - cw) / 2;
-    const top = r.top + (r.height - ch) / 2;
-    return { left, top, right: left + cw, bottom: top + ch, width: cw, height: ch };
+  // ---------- 位置：给面板腾出位置，画面整体缩到左侧，谁也不压谁 ----------
+  function rememberVideoStyle(v) {
+    if (v.dataset.coachStyle) return;
+    v.dataset.coachStyle = JSON.stringify({
+      width: v.style.width, maxWidth: v.style.maxWidth, left: v.style.left,
+      right: v.style.right, marginLeft: v.style.marginLeft,
+      marginRight: v.style.marginRight, objectFit: v.style.objectFit,
+    });
   }
+
+  function applyVideoInset(px) {
+    const v = findVideo();
+    if (!v) return;
+    const target = `calc(100vw - ${px}px)`;
+    if (v.style.getPropertyValue("max-width") === target) return;
+    rememberVideoStyle(v);
+    v.style.setProperty("max-width", target, "important");
+    v.style.setProperty("width", target, "important");
+    v.style.setProperty("left", "0", "important");
+    v.style.setProperty("right", "auto", "important");
+    v.style.setProperty("margin-left", "0", "important");
+    v.style.setProperty("margin-right", "auto", "important");
+    // 尺寸变了要保住画面比例，避免被拉伸
+    v.style.setProperty("object-fit", "contain", "important");
+  }
+
+  function clearVideoInset() {
+    const v = findVideo();
+    if (!v || !v.dataset.coachStyle) return;
+    const s = JSON.parse(v.dataset.coachStyle);
+    const restore = (k, val) => (val ? v.style.setProperty(k, val) : v.style.removeProperty(k));
+    restore("width", s.width);
+    restore("max-width", s.maxWidth);
+    restore("left", s.left);
+    restore("right", s.right);
+    restore("margin-left", s.marginLeft);
+    restore("margin-right", s.marginRight);
+    restore("object-fit", s.objectFit);
+    delete v.dataset.coachStyle;
+  }
+
+  const GAP = 12;
 
   function layout() {
     const vw = window.innerWidth;
     const v = findVideo();
     $("shell").style.right = "auto";
-    const c = v ? videoContentRect(v) : null;
-    let left = Math.round(vw * 0.65);
-    let width = Math.max(340, Math.min(vw - left - 12, 720));
 
-    if (c) {
-      const gutter = vw - c.right;            // 画面右侧的黑边/页面留白
-      if (gutter >= 360) {
-        // 黑边够宽：面板放进黑边，完全不压画面
-        width = Math.max(340, Math.min(gutter - 24, 720));
-        left = Math.round(c.right + 12);
-      } else {
-        // 画面铺满：贴右占 35%，比原来的 47% 少挡一些
-        width = Math.max(340, Math.min(Math.round(vw * 0.35), 720));
-        left = vw - width - 12;
-      }
+    // 面板宽度随窗口走：窄屏不低于 380，宽屏不超 720
+    const width = Math.round(Math.min(720, Math.max(380, vw * 0.34)));
+    const closed = $("shell").classList.contains("closed");
+
+    if (v && !closed) {
+      applyVideoInset(width + GAP * 2);   // 画面让出面板宽度
+    } else {
+      clearVideoInset();
     }
 
-    const maxLeft = Math.max(0, vw - width - 12);
     $("shell").style.width = width + "px";
-    $("shell").style.left = Math.min(Math.max(0, left), maxLeft) + "px";
+    $("shell").style.left = Math.max(0, vw - width - GAP) + "px";
   }
+
   window.addEventListener("resize", layout);
   setInterval(layout, 2000);
 
