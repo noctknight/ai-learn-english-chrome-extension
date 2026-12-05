@@ -93,6 +93,23 @@ cat data/events/$(date +%F).jsonl            # 逐条学习事件
 
 只下载字幕文本（SRT），不含任何影片视频；来源为公开 API，仅用于个人语言学习，不重新分发。已入库的 `subtitles/zootopia_2016_bilingual.srt` 附来源说明。
 
+## 端到端自测（插件）
+
+不用真打开爱奇艺也能验证整条链路：脚本用 Playwright 起一个假影片页面（可 seek 的静音音轨），加载 `extension/`，依次校验片名匹配、到点暂停、卡片展示、录音、上传评分。
+
+```bash
+pip install playwright && playwright install chromium   # 仅首次
+python scripts/e2e_extension.py --plan-id 1
+```
+
+最近一次结果：5/5 通过，截图输出到 `data/e2e_extension.png`。
+
+## 已知限制
+
+- 音频模型单次评分约 30-45 秒，插件显示"评分中…"期间请勿切走页面。
+- 中文字幕若为繁体（字幕源 cht 版本），卡片直接显示原文，后续可加简繁转换。
+- 真实爱奇艺页面的片名与 `<video>` 选择器按 `h1`/`og:title`/`video` 兜底，若遇到播放器在 iframe 内需再适配。
+
 ## 测试
 
 ```bash

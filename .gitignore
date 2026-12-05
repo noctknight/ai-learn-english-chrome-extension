@@ -16,6 +16,7 @@ data/*.db
 data/*.sqlite3
 # worker 落盘的事件流水（运行时产物）
 data/events/
+data/e2e_extension.png
 
 # 运行时下载的字幕（仅保留素材样例入库）
 subtitles/*.srt
