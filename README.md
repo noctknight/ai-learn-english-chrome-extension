@@ -64,12 +64,20 @@ Chrome 插件 (extension/)            FastAPI (app/)                    本地�
 **环境要求**：macOS / Linux，Python 3.12，Chrome（或任何 Chromium 内核浏览器）。
 
 ```bash
+# macOS / Linux
 git clone <your-fork-url> ai-learning-api && cd ai-learning-api
-python3.12 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env        # 填入 VOCAB_LLM_API_KEY
-./scripts/dev.sh            # 释放 8000 端口并启动
+./scripts/setup.sh      # 建 venv、装依赖、生成 .env（会提示粘 API Key）
+./scripts/dev.sh        # 释放 8000 端口并启动
 ```
+
+```powershell
+# Windows（PowerShell）
+git clone <your-fork-url> ai-learning-api; cd ai-learning-api
+.\scripts\setup.ps1
+.\scripts\dev.ps1
+```
+
+两个 `setup` 脚本都是幂等的：重复跑只补缺的东西，不会覆盖已有的 `.env` 和虚拟环境。手动装也可以（`python3.12 -m venv .venv && pip install -r requirements.txt && cp .env.example .env`）。完整的分平台步骤见 **[docs/install.md](docs/install.md)**。
 
 健康检查与接口文档：
 
@@ -187,7 +195,7 @@ ai-learning-api/
 │   ├── subtitles/         # 字幕搜索 / 下载 / 解析
 │   └── worker/            # self-host 事件落盘
 ├── extension/             # Chrome MV3：content.js 主逻辑、background.js 代理
-├── scripts/               # dev.sh、service.sh、create_agent.py、e2e_extension.py
+├── scripts/               # setup / dev / service / create_agent / e2e（.sh 与 .ps1 双平台）
 ├── tests/                 # pytest：计划、会话、SRS、降级
 ├── docs/                  # 架构 / API / 插件 / 配置 / 数据模型 / 开发 / 排错
 └── data/                  # SQLite 与运行时产物（不入库）
@@ -215,6 +223,7 @@ UPDATE plan_items SET attempts=0, best_score=0, done=0; UPDATE learning_plans SE
 
 | 文档 | 内容 |
 |---|---|
+| [docs/install.md](docs/install.md) | 安装与使用：前置条件、方舟 Key、macOS / Windows 分步、日常流程、验证清单 |
 | [docs/architecture.md](docs/architecture.md) | 组件、数据流、一次学习循环的时序、Agent 分层 |
 | [docs/api.md](docs/api.md) | 接口清单、请求响应、错误与降级 |
 | [docs/extension.md](docs/extension.md) | 插件注入、暂停时机、录音 VAD、光球、片名识别、字幕校准 |

@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### 文档
+- 新增 `docs/install.md`：前置条件、方舟 API Key、macOS / Windows 分步安装、日常使用、验证清单。
+- 新增一键准备脚本 `scripts/setup.sh` / `setup.ps1`、`scripts/dev.ps1`。
+
 ### 计划中
 - 更多站点的播放器适配（腾讯视频、B 站、YouTube）
 - 学习报告导出（CSV / 周报）

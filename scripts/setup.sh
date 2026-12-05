@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# 一键准备开发环境：检查 Python、建虚拟环境、装依赖、生成 .env
+#
+#   ./scripts/setup.sh              完整准备（幂等，可重复跑）
+#   ./scripts/setup.sh --no-install 只建 venv 和 .env，不装依赖
+#   PYTHON=python3.12 ./scripts/setup.sh
+#
+# 准备完用 ./scripts/dev.sh 启动。
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+PYTHON="${PYTHON:-python3.12}"
+DO_INSTALL=1
+for arg in "$@"; do
+  case "$arg" in
+    --no-install) DO_INSTALL=0 ;;
+    -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
+    *) echo "未知参数：$arg（试试 --help）" >&2; exit 2 ;;
+  esac
+done
+
+say() { printf '\033[36m==>\033[0m %s\n' "$*"; }
+warn() { printf '\033[33m[!]\033[0m %s\n' "$*"; }
+die() { printf '\033[31m[x]\033[0m %s\n' "$*" >&2; exit 1; }
+
+# 1. Python
+if ! command -v "$PYTHON" >/dev/null 2>&1; then
+  if command -v python3.12 >/dev/null 2>&1; then
+    PYTHON=python3.12
+  elif command -v python3 >/dev/null 2>&1 && python3 -c 'import sys; raise SystemExit(0 if sys.version_info[:2] >= (3,12) else 1)'; then
+    PYTHON=python3
+  else
+    die "没找到 Python 3.12。macOS: brew install python@3.12 ；或从 https://www.python.org/downloads/ 安装"
+  fi
+fi
+say "Python: $("$PYTHON" -V 2>&1) ($(command -v "$PYTHON"))"
+
+# 2. 虚拟环境
+if [ -x .venv/bin/python ]; then
+  say "虚拟环境已存在：.venv"
+else
+  say "创建虚拟环境 .venv"
+  "$PYTHON" -m venv .venv
+fi
+
+# 3. 依赖
+if [ "$DO_INSTALL" = "1" ]; then
+  say "安装依赖（requirements.txt）"
+  ./.venv/bin/python -m pip install --upgrade pip >/dev/null
+  ./.venv/bin/python -m pip install -r requirements.txt
+else
+  warn "跳过了依赖安装（--no-install）"
+fi
+
+# 4. .env
+if [ -f .env ]; then
+  say ".env 已存在，保留不动"
+else
+  cp .env.example .env
+  say "已从 .env.example 生成 .env"
+fi
+
+# 5. 检查 API Key
+KEY="$(grep -E '^VOCAB_LLM_API_KEY=' .env | cut -d= -f2- || true)"
+if [ -z "$KEY" ] || printf '%s' "$KEY" | grep -q '替换成'; then
+  warn "还差方舟 API Key：编辑 .env 里的 VOCAB_LLM_API_KEY=..."
+  warn "申请入口：https://console.volcengine.com/ark → API Key 管理"
+  if [ -t 0 ]; then
+    printf '现在粘贴 API Key（回车跳过）：'
+    read -r NEWKEY || true
+    if [ -n "${NEWKEY:-}" ]; then
+      "$PYTHON" - "$NEWKEY" <<'PY'
+import pathlib, re, sys
+key = sys.argv[1].strip()
+p = pathlib.Path(".env")
+s = p.read_text(encoding="utf-8")
+s = re.sub(r"(?m)^VOCAB_LLM_API_KEY=.*$", "VOCAB_LLM_API_KEY=" + key, s)
+p.write_text(s, encoding="utf-8")
+print("已写入 .env")
+PY
+    fi
+  fi
+fi
+
+# 6. 数据目录
+mkdir -p data/events subtitles
+
+cat <<'EOF'
+
+准备完成。下一步：
+
+  ./scripts/dev.sh          # 启动后端（默认 8000，会先释放端口）
+  open http://127.0.0.1:8000/docs
+
+  然后到 chrome://extensions 加载 extension/ 目录。
+
+常驻（macOS）：./scripts/service.sh install
+详细步骤：docs/install.md
+EOF
