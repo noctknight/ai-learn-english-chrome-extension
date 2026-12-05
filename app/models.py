@@ -175,3 +175,43 @@ class StudyEvent(Base):
     recognized_english: Mapped[str] = mapped_column(String(512), default="")
     feedback: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), index=True)
+
+
+class SentenceBrief(Base):
+    """句子学习要点缓存：难度分级、词汇、语法，按英文原文去重。"""
+
+    __tablename__ = "sentence_briefs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    english: Mapped[str] = mapped_column(String(512), unique=True, index=True)
+    chinese: Mapped[str] = mapped_column(String(512), default="")
+    cefr: Mapped[str] = mapped_column(String(8), default="")          # A1/A2/B1/B2/C1
+    ielts: Mapped[str] = mapped_column(String(16), default="")        # 雅思分数区间
+    gre_words: Mapped[str] = mapped_column(Text, default="[]")        # GRE 级难词 JSON
+    words_json: Mapped[str] = mapped_column(Text, default="[]")       # [{word,cefr,meaning}]
+    grammar_json: Mapped[str] = mapped_column(Text, default="[]")     # [{point,explain}]
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class LearningMemory(Base):
+    """一次成功跟读的记忆：学到的句子、难度、词汇、语法、纠错要点与分数。"""
+
+    __tablename__ = "learning_memories"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    plan_id: Mapped[int] = mapped_column(ForeignKey("learning_plans.id"), index=True)
+    plan_item_id: Mapped[int] = mapped_column(ForeignKey("plan_items.id"), index=True)
+    session_id: Mapped[int] = mapped_column(ForeignKey("study_sessions.id"), index=True)
+    english: Mapped[str] = mapped_column(String(512), default="")
+    chinese: Mapped[str] = mapped_column(String(512), default="")
+    cefr: Mapped[str] = mapped_column(String(8), default="")
+    ielts: Mapped[str] = mapped_column(String(16), default="")
+    gre_words: Mapped[str] = mapped_column(Text, default="[]")
+    words_json: Mapped[str] = mapped_column(Text, default="[]")
+    grammar_json: Mapped[str] = mapped_column(Text, default="[]")
+    corrections_json: Mapped[str] = mapped_column(Text, default="[]")
+    score: Mapped[int] = mapped_column(Integer, default=0)
+    grade: Mapped[str] = mapped_column(String(16), default="")        # retry / pass / good / perfect
+    passed: Mapped[bool] = mapped_column(Boolean, default=False)
+    study_ms: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), index=True)

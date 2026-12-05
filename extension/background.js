@@ -29,6 +29,9 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         const q = new URLSearchParams({ title: msg.title });
         return sendResponse({ ok: true, data: await apiFetch(`/plans/next?${q}`) });
       }
+      if (msg.type === "BRIEF") {
+        return sendResponse({ ok: true, data: await apiFetch(`/plans/items/${msg.itemId}/brief`) });
+      }
       if (msg.type === "HISTORY") {
         const q = new URLSearchParams({ limit: String(msg.limit || 20) });
         if (msg.planId) q.set("plan_id", String(msg.planId));

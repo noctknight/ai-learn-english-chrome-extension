@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from ..database import get_db
+from ..models import LearningMemory
 from ..learning.profile import build_profile, recent_history, today_stats
 from ..schemas_plan import ProfileOut
 
@@ -23,3 +24,33 @@ def get_today(db: Session = Depends(get_db)):
 @router.get("/history")
 def get_history(plan_id: int | None = None, limit: int = 20, db: Session = Depends(get_db)):
     return recent_history(db, plan_id, limit)
+
+
+@router.get("/memories")
+def list_memories(plan_id: int | None = None, limit: int = 20, db: Session = Depends(get_db)):
+    """持久化的学习记忆：句子、难度、词汇、语法、纠错要点与分数。"""
+    import json
+
+    q = db.query(LearningMemory)
+    if plan_id:
+        q = q.filter(LearningMemory.plan_id == plan_id)
+    rows = q.order_by(LearningMemory.id.desc()).limit(min(limit, 100)).all()
+
+    def _load(raw: str) -> list:
+        try:
+            value = json.loads(raw or "[]")
+            return value if isinstance(value, list) else []
+        except json.JSONDecodeError:
+            return []
+
+    return [
+        {
+            "id": r.id, "english": r.english, "chinese": r.chinese,
+            "cefr": r.cefr, "ielts": r.ielts,
+            "gre_words": _load(r.gre_words), "words": _load(r.words_json),
+            "grammar": _load(r.grammar_json), "corrections": _load(r.corrections_json),
+            "score": r.score, "grade": r.grade, "passed": r.passed,
+            "study_ms": r.study_ms,
+        }
+        for r in rows
+    ]

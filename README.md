@@ -1,6 +1,6 @@
 # AI学习API
 
-面向"看电影学英语"的本地化学习平台：ReAct Agent 自动找片、下载合法字幕、生成跟读计划；Chrome 插件在爱奇艺播放到学习点时自动暂停，让用户跟读英文并口述中文意思，音频模型评分后记录学习时长与分数，供后续复习。
+面向"看电影学英语"的本地化学习平台：ReAct Agent 自动找片、下载合法字幕、生成跟读计划；Chrome 插件在爱奇艺播放到学习点时自动暂停，**以语音交互为主**——先朗读英文标准发音与中文意思，提示用户跟读，自动检测录音结束，判断是否念完整（没念完就重播重录），念完整后再由音频模型评分、给出纠错要点，并把句子、难度、词汇、语法与分数持久化为学习记忆。
 
 ## 架构
 
@@ -20,11 +20,13 @@ Chrome 插件 (extension/)          FastAPI (app/)                本地存储
 
 | 用途 | 模型 | 位置 |
 |---|---|---|
-| 计划规划 ReAct、台词分析、主对话 | `deepseek-v4-1-flash-261017` | `VOCAB_CHAT_MODEL` |
-| 跟读录音转写、发音与中文释义判断 | `doubao-seed-2-1-lite-260915` | `VOCAB_AUDIO_MODEL` |
-| 中文释义语音合成 | `doubao-seed-tts` | `VOCAB_TTS_MODEL` |
+| 计划规划 ReAct、单句难度分析、主对话 | `deepseek-v4-1-flash-261017` | `VOCAB_CHAT_MODEL` |
+| 跟读录音转写、发音/中文释义判断、完整性判断 | `doubao-seed-2-1-lite-260915` | `VOCAB_AUDIO_MODEL` |
+| 英文标准发音、中文释义播报 | 浏览器 `speechSynthesis`（Web Speech API） | 插件内 `pickVoice()` |
 
-均为火山引擎方舟 OpenAI 兼容接口，`VOCAB_LLM_BASE_URL=https://ark.cn-beijing.volces.com/api/v3`。
+文本与音频模型走火山引擎方舟 OpenAI 兼容接口，`VOCAB_LLM_BASE_URL=https://ark.cn-beijing.volces.com/api/v3`。
+
+> 方舟 `/audio/speech` 在当前账号下对所有 voice 均返回 404、`/v3/models` 也没有 TTS 模型，故 TTS 改用浏览器原生语音合成：英文优先 `Samantha / Ava / Allison / Alex / Google US English`，中文优先 `Tingting / Meijia / Google 普通话`，缺少对应语种 voice 时直接跳过不硬读。
 
 ## 快速开始
 
@@ -61,9 +63,16 @@ Agent 会自动：搜索影片 → 从 The Subtitle Database 公开 API 下载 S
 3. 在插件设置里确认 API 地址（默认 `http://127.0.0.1:8000`）
 4. 打开爱奇艺对应影片播放页，右下角出现"跟读教练"状态条
 
-播放到计划句子的时间点时自动暂停，右侧面板显示英文（重点词高亮）、中文与重点词；点"开始跟读"朗读英文并说出中文意思，再点"停止并提交"即可看到发音与释义反馈，通过后自动继续播放。
+播放到计划句子的时间点时自动暂停，右侧面板弹出，随后无需点击、自动进入语音流程：
 
-面板占满视频右侧的空白区域（视频铺满时覆盖右侧 35%），依次是：当前句、跟读按钮与评分、**下一步**（接下来 4 句的时间点与台词）、**学习记录**（最近 6 次交互的日期、句子与分数）。
+1. 状态显示"听我读一遍…"，朗读英文标准发音
+2. "再听中文意思…"，朗读中文释义
+3. "请跟读，读完停一下"，自动开始录音；检测到说话后静音 1.4 秒自动停止（最长 20 秒）
+4. 上传判分：**没念完整**（漏 2 个以上实词、只念半句、跳读）→ 重播英文后自动重录，最多 3 次；**念完整** → 出分
+
+评分卡片显示总分、等级（还差一点 / 通过 / 很好 / 完美）、准确·流利·发音·语调四项分、最多 3 条纠错要点、鼓励语，以及本句的 CEFR / 雅思 / GRE 难度与单词、语法点。通过后 2.6 秒自动恢复播放；未通过按钮变"再读一遍"。
+
+面板占满视频右侧的空白区域（视频铺满时覆盖右侧 35%），依次是：当前句与学习要点、语音状态与评分、**下一步**（接下来 4 句的时间点与台词）、**学习记录**（最近 6 次交互的日期、句子与分数）。
 
 ### 3. 查看学习记录
 
@@ -80,12 +89,14 @@ cat data/events/$(date +%F).jsonl            # 逐条学习事件
 | GET | `/plans/match?title=` | 插件按片名匹配计划（支持中英文别名与站点长标题） |
 | GET | `/plans/next?title=` | 打开影片时调用：读画像，未学完续学，学完按能力新建 |
 | GET | `/plans/{id}` | 计划详情与句子 |
+| GET | `/plans/items/{item_id}/brief` | 单句学习要点：CEFR / 雅思 / GRE / 单词 / 语法（按原文缓存） |
 | POST | `/plans/{id}/start` | 开始会话，返回全部句子与进度 |
-| POST | `/sessions/{id}/attempt` | 上传跟读录音，评分并记录 |
+| POST | `/sessions/{id}/attempt` | 上传跟读录音：先判完整性，完整才评分并写学习记忆 |
 | POST | `/sessions/{id}/end` | 结束会话，汇总时长与得分 |
 | GET | `/learning/profile` | 当前水平：均分、通过率、目标词数、建议间隔 |
 | GET | `/learning/today` | 今日跟读句数与均分 |
 | GET | `/learning/history` | 最近交互记录，供面板展示 |
+| GET | `/learning/memories?plan_id=&limit=` | 学习记忆：句子、难度、词汇、语法、纠错要点、分数 |
 | GET | `/worker/status` | worker 状态 |
 | POST | `/analysis/line` | 单句台词切词（API1） |
 | POST | `/learning/speech` | 语音评估 + 错误时 TTS 释义（API2） |
@@ -102,10 +113,27 @@ cat data/events/$(date +%F).jsonl            # 逐条学习事件
 
 面板顶部会显示当前档位、目标词数和本轮说明。
 
+## 难度分级与评分校准
+
+**难度**：`app/learning/levels.py` 用 `deepseek-v4-1-flash` 对单句做一次分析，返回剑桥 CEFR（A1/A2/B1/B2/C1）、雅思分数区间（如 5.0-6.0）、GRE 级词汇表、逐词等级与词义、语法点与讲解。结果按英文原文缓存在 `sentence_briefs` 表，同一句只算一次（首次约 3-4 秒，之后秒回）。
+
+**评分校准**（一次音频调用同时完成完整性判断与打分）：
+
+| 表现 | 分数 | 等级 |
+|---|---|---|
+| 没有明显错误（可能带口音、语速偏慢） | 60 | `pass` 通过 |
+| 流畅且发音标准 | 90 | `good` 很好 |
+| 重音、语调、语速、口音接近母语 | 100 | `perfect` 完美 |
+| 漏词、错词、语法错、中文意思说错 | <60 | `retry` 需要再练 |
+
+未念完整（漏 2 个以上实词、只念半句、跳读）直接返回 `complete=false`，分数记 0、不打分、不推进进度，插件端重播重录。
+
 ## 数据模型
 
 - `learning_plans` / `plan_items`：计划与句子（时间轴、中英、重点词、最好成绩、是否完成）
 - `study_sessions` / `study_events`：观看会话与每次跟读事件（分数、耗时、识别文本）
+- `sentence_briefs`：句子难度缓存（CEFR / 雅思 / GRE / 单词 / 语法）
+- `learning_memories`：学习记忆（句子、难度、词汇、语法、纠错要点、分数、是否通过、学习耗时）
 - `words` / `user_word_states` / `review_logs`：词级 SRS 记忆调度
 
 ## self-host worker
@@ -118,18 +146,20 @@ cat data/events/$(date +%F).jsonl            # 逐条学习事件
 
 ## 端到端自测（插件）
 
-不用真打开爱奇艺也能验证整条链路：脚本用 Playwright 起一个假影片页面（可 seek 的静音音轨），加载 `extension/`，依次校验片名匹配、到点暂停、卡片展示、录音、上传评分。
+不用真打开爱奇艺也能验证整条链路：脚本用 Playwright 起一个假影片页面（可 seek 的静音音轨），加载 `extension/`，校验片名匹配、右侧大面板、下一步与历史、到点暂停、语音流程状态、难度徽章与语法点。
 
 ```bash
 pip install playwright && playwright install chromium   # 仅首次
-python scripts/e2e_extension.py --plan-id 1
+python scripts/e2e_extension.py --movie 疯狂动物城            # 约 15 秒，验证到语音流程启动
+python scripts/e2e_extension.py --movie 疯狂动物城 --full     # 追加完整录音与评分回显（约 3-6 分钟）
 ```
 
-最近一次结果：5/5 通过，截图输出到 `data/e2e_extension.png`。
+最近一次结果：9/9 通过，截图输出到 `data/e2e_extension.png`。
 
 ## 已知限制
 
-- 音频模型单次评分约 30-45 秒，插件显示"评分中…"期间请勿切走页面。
+- 音频模型单次评分约 40-85 秒（与音频时长、返回字段量相关），插件显示"评分中…"期间请勿切走页面。可考虑压缩 `overall_feedback` 字数、`corrections` 上限到 2 条以提速。
+- 浏览器 TTS 依赖系统 voice：macOS 的 Chrome 一般可用 Samantha/Tingting；若某语种没有 voice，那句会跳过播报直接进入跟读。
 - 中文字幕若为繁体（字幕源 cht 版本），卡片直接显示原文，后续可加简繁转换。
 - 真实爱奇艺页面的片名与 `<video>` 选择器按 `h1`/`og:title`/`video` 兜底，若遇到播放器在 iframe 内需再适配。
 

@@ -108,15 +108,23 @@ class SessionStartOut(BaseModel):
 
 class AttemptResult(BaseModel):
     plan_item_id: int
+    complete: bool = True
     score: int
+    grade: str = "pass"          # retry / pass / good / perfect
     passed: bool
     best_score: int
     done: bool
-    recognized_english: str
-    recognized_chinese: str
-    pronunciation_feedback: str
-    meaning_feedback: str
-    overall_feedback: str
+    recognized_english: str = ""
+    recognized_chinese: str = ""
+    accuracy: int = 0
+    fluency: int = 0
+    pronunciation: int = 0
+    prosody: int = 0
+    corrections: list[dict] = []
+    level: dict = {}             # {cefr, ielts, gre_words}
+    words: list[dict] = []
+    grammar: list[dict] = []
+    overall_feedback: str = ""
 
 
 class SessionEndOut(BaseModel):

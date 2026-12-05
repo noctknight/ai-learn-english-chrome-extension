@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from .. import llm
 from ..agent.react import run_plan_agent
+from ..learning.levels import get_brief
 from ..database import get_db
 from ..models import LearningPlan, PlanItem
 from ..schemas_plan import (
@@ -280,6 +281,15 @@ def next_plan(title: str, force_new: bool = False, db: Session = Depends(get_db)
         note=f"按{profile.level_label}水平新建 {new_plan.item_count} 句"
              + (f"，含 {len(review_src)} 句复习" if review_src else ""),
     )
+
+
+@router.get("/items/{item_id}/brief")
+def item_brief(item_id: int, db: Session = Depends(get_db)):
+    """一句的学习要点：CEFR / 雅思难度、词汇、语法。有缓存就不再调模型。"""
+    item = db.get(PlanItem, item_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="计划项不存在")
+    return get_brief(db, item.english, item.chinese)
 
 
 @router.get("/{plan_id}", response_model=PlanOut)

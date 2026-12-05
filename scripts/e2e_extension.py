@@ -49,6 +49,7 @@ def main() -> int:
     ap.add_argument("--movie", default="疯狂动物城", help="后端片名，用于取计划")
     ap.add_argument("--page-title", default="", help="页面显示的片名，默认同 --movie")
     ap.add_argument("--headed", action="store_true", help="显示浏览器窗口（默认新版无头，同样能加载扩展）")
+    ap.add_argument("--full", action="store_true", help="跑完整语音流程与评分（慢，约 2 分钟）")
     args = ap.parse_args()
 
     page_title = args.page_title or args.movie
@@ -139,29 +140,38 @@ def main() -> int:
 
         page.evaluate("const v=document.getElementById('v'); v.pause();"
                       f"v.currentTime={seek_to};")
-        page.wait_for_timeout(1200)
+        page.wait_for_timeout(1500)
         card = shadow(page, "r.shadowRoot.getElementById('card').className") or ""
         en = shadow(page, "r.shadowRoot.getElementById('en').innerText") or ""
         paused = page.evaluate("document.getElementById('v').paused")
+        status = shadow(page, "r.shadowRoot.getElementById('status').textContent") or ""
         check("到点暂停并弹出卡片", "hidden" not in card and paused, f"paused={paused}")
         check("展示目标英文", en.strip() == first["english"].strip(), en[:60])
+        check("自动进入语音流程", ("听" in status or "跟读" in status), status)
 
         hist_before = shadow(page, "r.shadowRoot.querySelectorAll('#history li').length") or 0
         check("显示历史学习记录", hist_before > 0, f"{hist_before} 条")
 
-        shadow(page, "r.shadowRoot.getElementById('record').click()")
-        page.wait_for_timeout(2000)
-        rec_label = shadow(page, "r.shadowRoot.getElementById('record').textContent")
-        check("录音中按钮切换", rec_label == "停止并提交", rec_label)
-
-        shadow(page, "r.shadowRoot.getElementById('record').click()")
-        result = ""
-        for _ in range(90):
-            page.wait_for_timeout(2000)
-            result = shadow(page, "r.shadowRoot.getElementById('result').innerText") or ""
-            if result and "正在录音" not in result and "评分中" not in result:
+        badges, grammar = "", ""
+        for _ in range(12):
+            page.wait_for_timeout(1000)
+            badges = shadow(page, "r.shadowRoot.getElementById('badges').innerText") or ""
+            grammar = shadow(page, "r.shadowRoot.getElementById('grammar').innerText") or ""
+            if badges.strip():
                 break
-        check("评分结果回显", "分数" in result, result.replace("\n", " | ")[:120])
+        check("显示难度分级与学习要点", bool(badges.strip()), badges.replace("\n", " ")[:80])
+        check("显示语法点", bool(grammar.strip()), grammar.replace("\n", " ")[:60])
+
+        if args.full:
+            tag = ""
+            for _ in range(150):
+                page.wait_for_timeout(2000)
+                tag = shadow(page, "r.shadowRoot.getElementById('scoreTag').textContent") or ""
+                if tag.strip():
+                    break
+            score = shadow(page, "r.shadowRoot.getElementById('scoreNum').textContent") or ""
+            feedback = shadow(page, "r.shadowRoot.getElementById('feedback').textContent") or ""
+            check("评分结果回显", bool(tag.strip()), f"{score} 分 · {tag} · {feedback[:50]}")
 
         page.screenshot(path=str(ROOT / "data" / "e2e_extension.png"))
         ctx.close()

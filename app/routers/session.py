@@ -7,7 +7,8 @@ from sqlalchemy.orm import Session
 
 from .. import llm
 from ..database import get_db
-from ..models import LearningPlan, PlanItem, StudySession
+from ..learning.levels import get_brief
+from ..models import LearningMemory, LearningPlan, PlanItem, StudySession
 from ..schemas_plan import (AttemptResult, PlanItemOut, SessionEndOut, SessionStartOut)
 from ..worker.local_worker import enqueue_study_event
 
@@ -71,8 +72,32 @@ async def submit_attempt(
     except llm.JudgeError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
-    passed = verdict["pronunciation"]["passed"] and verdict["meaning"]["passed"]
-    score = round((verdict["pronunciation"]["score"] + verdict["meaning"]["score"]) / 2)
+    # 没读完：不打分、不动进度，让前端重播重录
+    if not verdict["complete"]:
+        enqueue_study_event(
+            session_id=session.id,
+            plan_item_id=item.id,
+            action="incomplete",
+            score=0,
+            passed=False,
+            study_ms=max(0, study_ms),
+            recognized_english=verdict["recognized_english"],
+            feedback=verdict["overall_feedback"],
+        )
+        return AttemptResult(
+            plan_item_id=item.id, complete=False, score=0, grade="retry",
+            passed=False, best_score=item.best_score, done=item.done,
+            recognized_english=verdict["recognized_english"],
+            recognized_chinese=verdict["recognized_chinese"],
+            accuracy=verdict["accuracy"], fluency=verdict["fluency"],
+            pronunciation=verdict["pronunciation"], prosody=verdict["prosody"],
+            corrections=verdict["corrections"],
+            overall_feedback=verdict["overall_feedback"] or "这句还没念完整，再听一遍跟着读。",
+        )
+
+    score = verdict["score"]
+    grade = verdict["grade"]
+    passed = score >= 60
 
     item.attempts += 1
     item.best_score = max(item.best_score, score)
@@ -80,6 +105,23 @@ async def submit_attempt(
     session.watched_ms += max(0, study_ms)
     session.total_score += score
     session.passed_items += 1 if passed else 0
+
+    # 学习要点（命中缓存时几乎不耗时）与记忆落库
+    try:
+        brief = get_brief(db, item.english, item.chinese)
+    except Exception:
+        brief = {"cefr": "", "ielts": "", "gre_words": [], "words": [], "grammar": []}
+
+    db.add(LearningMemory(
+        plan_id=item.plan_id, plan_item_id=item.id, session_id=session.id,
+        english=item.english, chinese=item.chinese,
+        cefr=brief["cefr"], ielts=brief["ielts"],
+        gre_words=json.dumps(brief["gre_words"], ensure_ascii=False),
+        words_json=json.dumps(brief["words"], ensure_ascii=False),
+        grammar_json=json.dumps(brief["grammar"], ensure_ascii=False),
+        corrections_json=json.dumps(verdict["corrections"], ensure_ascii=False),
+        score=score, grade=grade, passed=passed, study_ms=max(0, study_ms),
+    ))
     db.commit()
 
     enqueue_study_event(
@@ -94,15 +136,15 @@ async def submit_attempt(
     )
 
     return AttemptResult(
-        plan_item_id=item.id,
-        score=score,
-        passed=passed,
-        best_score=item.best_score,
-        done=item.done,
+        plan_item_id=item.id, complete=True, score=score, grade=grade,
+        passed=passed, best_score=item.best_score, done=item.done,
         recognized_english=verdict["recognized_english"],
         recognized_chinese=verdict["recognized_chinese"],
-        pronunciation_feedback=verdict["pronunciation"]["feedback"],
-        meaning_feedback=verdict["meaning"]["feedback"],
+        accuracy=verdict["accuracy"], fluency=verdict["fluency"],
+        pronunciation=verdict["pronunciation"], prosody=verdict["prosody"],
+        corrections=verdict["corrections"],
+        level={"cefr": brief["cefr"], "ielts": brief["ielts"], "gre_words": brief["gre_words"]},
+        words=brief["words"], grammar=brief["grammar"],
         overall_feedback=verdict["overall_feedback"],
     )
 

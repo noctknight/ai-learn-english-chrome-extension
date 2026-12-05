@@ -89,15 +89,33 @@ def analyze_line(line: str) -> dict:
 
 # ---------- 音频理解（音频模型） ----------
 
-_SPEECH_SYSTEM = (
-    "你是一名面向英语学习者（含 5-10 岁儿童）的老师。用户的一条录音里包含两部分："
-    "先朗读/跟读英文，随后口头说自己想到的中文翻译，顺序可能不固定，也可能只说一部分。"
-    "严格输出 JSON：recognized_english、recognized_chinese、"
-    "pronunciation(对象：score 0-100、passed、feedback)、"
-    "meaning(对象：score 0-100、passed、feedback)、"
-    "correct_meaning(该英文正确、简洁的中文释义)、"
-    "overall_feedback(先鼓励再指出问题，儿童能听懂)。缺少某部分时对应项判不通过并说明。"
-)
+_SPEECH_SYSTEM = """你是英语口语考官，评估一条跟读录音。用户先朗读目标英文，再口头说出中文意思，顺序可能不同。
+
+严格输出 JSON：
+{
+ "complete": true/false,
+ "heard_english": "你听到的英文",
+ "heard_chinese": "你听到的中文",
+ "score": 0-100,
+ "grade": "retry|pass|good|perfect",
+ "accuracy": 0-100,
+ "fluency": 0-100,
+ "pronunciation": 0-100,
+ "prosody": 0-100,
+ "corrections": [{"type": "missing_word|wrong_word|pronunciation|grammar|meaning", "detail": "具体问题", "tip": "怎么改"}],
+ "overall_feedback": "先鼓励再指出问题，儿童能听懂的一句中文"
+}
+
+complete 判定：是否把目标英文完整念完。漏 2 个以上实词、只念前半句、明显跳读 → false；口音重但词都念全 → true。
+complete=false 时 score 给 0、grade=retry，corrections 写清楚漏了什么。
+
+打分校准（必须严格遵守，不要凭感觉）：
+- 内容正确、没有明显错误（词都念对、中文意思基本对）→ 60 分，grade=pass。这是及格线，只要没错就给到 60。
+- 在 60 基础上，流畅（少停顿、不逐词蹦）且发音标准（无明显错音）→ 90 分，grade=good。
+- 在 90 基础上，重音、语调、语速、口音都接近母语 → 100 分，grade=perfect。
+- 出现漏词、错词、语法错误、中文意思错误 → 60 分以下，grade=retry，每个错误单独写进 corrections。
+- accuracy/fluency/pronunciation/prosody 四个分项各自 0-100，总分与它们整体表现一致，不要出现分项都很高但总分 40 的矛盾。
+只输出 JSON。"""
 
 
 def evaluate_speech(target_text: str, audio_bytes: bytes, audio_format: str) -> dict:
@@ -105,27 +123,48 @@ def evaluate_speech(target_text: str, audio_bytes: bytes, audio_format: str) -> 
     result = chat_json(
         _SPEECH_SYSTEM,
         [
-            {"type": "text", "text": f"目标英文：{target_text}\n请按约定 JSON 结构评估录音中的英文跟读与中文翻译。"},
+            {"type": "text", "text": f"目标英文：{target_text}\n请按约定 JSON 评估录音。"},
             {"type": "input_audio", "input_audio": {"data": audio_b64, "format": audio_format}},
         ],
         model=settings.audio_model,
     )
-    try:
-        p, m = result["pronunciation"], result["meaning"]
-        return {
-            "recognized_english": str(result.get("recognized_english", "")),
-            "recognized_chinese": str(result.get("recognized_chinese", "")),
-            "pronunciation": {
-                "score": int(p["score"]), "passed": bool(p["passed"]), "feedback": str(p["feedback"]),
-            },
-            "meaning": {
-                "score": int(m["score"]), "passed": bool(m["passed"]), "feedback": str(m["feedback"]),
-            },
-            "correct_meaning": str(result.get("correct_meaning", "")),
-            "overall_feedback": str(result.get("overall_feedback", "")),
-        }
-    except (KeyError, TypeError) as exc:
-        raise JudgeError(f"大模型返回结构不符合约定：{exc}") from exc
+
+    def _int(key: str, default: int = 0) -> int:
+        try:
+            return max(0, min(100, int(result.get(key, default))))
+        except (TypeError, ValueError):
+            return default
+
+    complete = bool(result.get("complete", True))
+    score = 0 if not complete else _int("score")
+    grade = str(result.get("grade") or ("retry" if not complete else "pass"))
+    if grade not in {"retry", "pass", "good", "perfect"}:
+        grade = "pass" if complete else "retry"
+
+    corrections = result.get("corrections")
+    if not isinstance(corrections, list):
+        corrections = []
+
+    return {
+        "complete": complete,
+        "recognized_english": str(result.get("heard_english", "")),
+        "recognized_chinese": str(result.get("heard_chinese", "")),
+        "score": score,
+        "grade": grade,
+        "accuracy": _int("accuracy"),
+        "fluency": _int("fluency"),
+        "pronunciation": _int("pronunciation"),
+        "prosody": _int("prosody"),
+        "corrections": [
+            {
+                "type": str(c.get("type", "")),
+                "detail": str(c.get("detail", "")),
+                "tip": str(c.get("tip", "")),
+            }
+            for c in corrections if isinstance(c, dict)
+        ],
+        "overall_feedback": str(result.get("overall_feedback", "")),
+    }
 
 
 # ---------- 中文释义 TTS ----------

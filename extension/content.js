@@ -1,4 +1,4 @@
-// 爱奇艺页面注入：读学习记录判断水平 -> 匹配/新建计划 -> 到时暂停 -> 右侧大面板跟读评分
+// 爱奇艺页面注入：读画像 -> 计划 -> 到时暂停 -> 语音播报示范 -> 自动录音 -> 完整性判断/校准打分
 (() => {
   const HOST = location.host;
   if (!HOST.includes("iqiyi.com")) return;
@@ -14,12 +14,15 @@
     activeItem: null,
     triggered: new Set(),
     video: null,
-    recording: false,
     history: [],
     note: "",
+    cycleToken: 0,
+    running: false,
+    briefs: {},
   };
 
   const send = (msg) => new Promise((resolve) => chrome.runtime.sendMessage(msg, resolve));
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   function guessTitle() {
     const h1 = document.querySelector("h1");
@@ -61,7 +64,7 @@
       .shell.closed { display: none; }
       .head { display: flex; align-items: flex-start; gap: 10px; }
       .head .meta { flex: 1; min-width: 0; }
-      .title { font-size: 15px; font-weight: 700; letter-spacing: .01em;
+      .title { font-size: 15px; font-weight: 700;
         white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .sub { font-size: 12px; color: #8fa4c4; margin-top: 3px; line-height: 1.5; }
       .chip { font-size: 11px; padding: 2px 8px; border-radius: 999px;
@@ -75,19 +78,38 @@
       .en { font-size: 27px; font-weight: 650; margin: 10px 0; line-height: 1.38; }
       .en mark { background: #ffd666; color: #14181f; border-radius: 5px; padding: 0 4px; }
       .zh { color: #b8c4d9; font-size: 15px; }
-      .words { margin-top: 12px; display: flex; flex-wrap: wrap; gap: 8px; }
-      .words span { background: #1e2a44; border-radius: 999px; padding: 3px 11px; font-size: 12px; color: #cfe0ff; }
-      .actions { margin-top: 16px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-      .actions button { border: none; border-radius: 11px; padding: 12px 20px; font-size: 15px;
+      .badges { margin-top: 12px; display: flex; flex-wrap: wrap; gap: 6px; }
+      .badges span { font-size: 11px; padding: 2px 9px; border-radius: 999px;
+        background: #1b2740; color: #9ecbff; border: 1px solid rgba(120,170,255,.18); }
+      .badges span.gre { background: #3a2230; color: #ffa8c6; border-color: rgba(255,120,160,.25); }
+      .grammar { margin-top: 10px; font-size: 12.5px; color: #a8bad4; line-height: 1.7; }
+      .grammar b { color: #d7e6ff; font-weight: 600; }
+      .status { margin-top: 14px; font-size: 13.5px; color: #ffd666; min-height: 20px; display: flex; align-items: center; gap: 8px; }
+      .status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor;
+        animation: pulse 1.1s infinite ease-in-out; }
+      @keyframes pulse { 0%,100% { opacity: .35; transform: scale(.8); } 50% { opacity: 1; transform: scale(1); } }
+      .status.idle { color: #7f93b3; }
+      .status.idle::before { display: none; }
+      .actions { margin-top: 12px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+      .actions button { border: none; border-radius: 11px; padding: 11px 18px; font-size: 14px;
         cursor: pointer; font-family: inherit; font-weight: 600; }
       .primary { background: #3b82f6; color: #fff; }
       .primary:hover { background: #2f74e8; }
       .primary:disabled { background: #33456b; cursor: default; }
       .ghost { background: #1e2a44; color: #cfe0ff; }
-      .result { margin-top: 12px; font-size: 13px; color: #cfe0ff; white-space: pre-wrap; line-height: 1.65; }
-      .result.pass { color: #7ee2a8; }
-      .result.fail { color: #ffb3b3; }
-      .result.recording { color: #ff8a8a; }
+      .result { margin-top: 12px; display: none; }
+      .result.show { display: block; }
+      .scoreRow { display: flex; align-items: baseline; gap: 10px; }
+      .scoreNum { font-size: 34px; font-weight: 700; font-variant-numeric: tabular-nums; }
+      .scoreNum.pass { color: #7ee2a8; }
+      .scoreNum.fail { color: #ffb3b3; }
+      .scoreTag { font-size: 12px; color: #9fb0c9; }
+      .dims { display: flex; gap: 14px; margin-top: 8px; font-size: 11.5px; color: #8fa4c4; flex-wrap: wrap; }
+      .corrections { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+      .corrections div { font-size: 12.5px; color: #ffc9c9; background: rgba(255,120,120,.08);
+        border-radius: 8px; padding: 7px 10px; line-height: 1.6; }
+      .corrections div b { color: #ffd9d9; }
+      .feedback { margin-top: 10px; font-size: 12.5px; color: #c6d3e6; line-height: 1.65; }
       .idle { color: #8fa4c4; font-size: 13px; text-align: center; padding: 22px 8px;
         border: 1px dashed rgba(255,255,255,.14); border-radius: 12px; }
       .idle.hidden { display: none; }
@@ -118,13 +140,22 @@
           <div class="tag" id="progress"></div>
           <div class="en" id="en"></div>
           <div class="zh" id="zh"></div>
-          <div class="words" id="words"></div>
+          <div class="badges" id="badges"></div>
+          <div class="grammar" id="grammar"></div>
+          <div class="status idle" id="status">准备中</div>
+          <div class="result" id="result">
+            <div class="scoreRow">
+              <span class="scoreNum" id="scoreNum">0</span>
+              <span class="scoreTag" id="scoreTag"></span>
+            </div>
+            <div class="dims" id="dims"></div>
+            <div class="corrections" id="corrections"></div>
+            <div class="feedback" id="feedback"></div>
+          </div>
           <div class="actions">
-            <button class="primary" id="record">开始跟读</button>
-            <button class="ghost" id="replay">重听</button>
+            <button class="primary" id="record" disabled>重读一遍</button>
             <button class="ghost" id="skip">跳过</button>
           </div>
-          <div class="result" id="result"></div>
         </div>
         <div class="block">
           <h4>下一步 <em id="nextCount"></em></h4>
@@ -149,8 +180,8 @@
     if (v) {
       const r = v.getBoundingClientRect();
       const right = Math.min(r.right, vw);
-      if (right >= vw - 80) left = Math.round(vw * 0.65);   // 视频铺满全屏：覆盖右侧 35%
-      else if (right > vw * 0.45) left = right + 12;        // 占满视频右侧的空白区
+      if (right >= vw - 80) left = Math.round(vw * 0.65);
+      else if (right > vw * 0.45) left = right + 12;
     }
     const width = Math.max(340, Math.min(vw - left - 12, 720));
     const maxLeft = Math.max(0, vw - width - 12);
@@ -161,125 +192,110 @@
   setInterval(layout, 2000);
 
   $("toggle").addEventListener("click", () => {
-    const shell = $("shell");
-    const closed = shell.classList.toggle("closed");
+    const closed = $("shell").classList.toggle("closed");
     $("toggle").textContent = closed ? "展开" : "收起";
+    if (closed) stopSpeaking();
   });
 
-  // ---------- 渲染 ----------
-  function renderHeader() {
-    const p = state.profile;
-    const done = state.items.filter((i) => i.done).length;
-    const total = state.items.length;
-    $("title").textContent =
-      `${state.plan?.title || "跟读教练"}${total ? ` · ${done}/${total} 句` : ""}`;
-    if (!p) return;
-    $("sub").innerHTML =
-      `<span class="chip">${p.level_label}</span>目标 ${p.target_words[0]}-${p.target_words[1]} 词` +
-      ` · 每 ${p.interval_minutes} 分钟一句` + (state.note ? ` · ${state.note}` : "");
+  // ---------- 语音合成（浏览器原生，无网络依赖） ----------
+  let voicesReady = false;
+  function loadVoices() {
+    if (!window.speechSynthesis) return;
+    if (speechSynthesis.getVoices().length) voicesReady = true;
+  }
+  loadVoices();
+  if (window.speechSynthesis) speechSynthesis.onvoiceschanged = loadVoices;
+
+  function pickVoice(langPrefix) {
+    const voices = speechSynthesis.getVoices();
+    if (!voices.length) return null;
+    const prefer = langPrefix === "en"
+      ? /Samantha|Ava|Allison|Alex|Google US English|Karen|Daniel/i
+      : /Tingting|Meijia|Sinji|Google 普通话|Chinese/i;
+    const same = voices.filter((v) => v.lang.replace("_", "-").toLowerCase().startsWith(langPrefix));
+    return same.find((v) => prefer.test(v.name)) || same[0] || null;
   }
 
-  function renderNext() {
-    const list = $("next");
-    const upcoming = state.items
-      .filter((i) => !i.done && (!state.activeItem || i.seq > state.activeItem.seq))
-      .slice(0, 4);
-    $("nextCount").textContent = upcoming.length ? `接下来 ${upcoming.length} 句` : "";
-    if (!upcoming.length) {
-      list.innerHTML = `<li class="empty">学完啦，换部片或复习错题</li>`;
-      return;
-    }
-    list.innerHTML = upcoming
-      .map((i) => `<li><span class="t">${fmt(i.start_ms)}</span>
-        <span class="txt">${escapeHtml(i.english)}</span></li>`)
-      .join("");
-  }
-
-  function renderHistory() {
-    const list = $("history");
-    if (!state.history.length) {
-      list.innerHTML = `<li class="empty">还没有跟读记录</li>`;
-      return;
-    }
-    list.innerHTML = state.history
-      .slice(0, 6)
-      .map((h) => `<li><span class="t">${h.at}</span>
-        <span class="txt">${escapeHtml(h.english || "")}</span>
-        <span class="sc ${h.passed ? "pass" : "fail"}">${h.score}</span></li>`)
-      .join("");
-  }
-
-  function escapeHtml(s) {
-    return String(s || "").replace(/[&<>"']/g, (c) => (
-      { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]
-    ));
-  }
-
-  function showCard(item) {
-    $("progress").textContent = `第 ${item.seq} / ${state.items.length} 句 · ${fmt(item.start_ms)}`;
-    $("en").innerHTML = highlight(item.english, item.focus_words);
-    $("zh").textContent = item.chinese || "";
-    const words = item.focus_words || [];
-    $("words").innerHTML = words
-      .map((w) => `<span>${escapeHtml(w.word)} ${escapeHtml(w.meaning || "")}</span>`).join("");
-    $("words").style.display = words.length ? "flex" : "none";
-    $("result").textContent = "";
-    $("result").className = "result";
-    $("record").textContent = "开始跟读";
-    $("record").disabled = false;
-    $("card").classList.remove("hidden");
-    $("idle").classList.add("hidden");
-    renderNext();
-  }
-
-  function hideCard() {
-    state.activeItem = null;
-    $("card").classList.add("hidden");
-    $("idle").classList.remove("hidden");
-    renderNext();
-  }
-
-  function highlight(text, words) {
-    if (!words || !words.length) return escapeHtml(text);
-    let out = escapeHtml(text);
-    words.forEach((w) => {
-      const word = (w.word || "").trim();
-      if (!word) return;
-      const re = new RegExp(`\\b(${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})\\b`, "ig");
-      out = out.replace(re, "<mark>$1</mark>");
+  function speak(text, langPrefix) {
+    return new Promise((resolve) => {
+      if (!text || !window.speechSynthesis) return resolve();
+      const voice = pickVoice(langPrefix);
+      if (!voice) return resolve();          // 没有对应语音就别用错声音硬读
+      try { speechSynthesis.cancel(); } catch { /* ignore */ }
+      const u = new SpeechSynthesisUtterance(text);
+      u.voice = voice;
+      u.lang = voice.lang;
+      u.rate = langPrefix === "zh" ? 0.95 : 0.85;
+      u.pitch = 1;
+      let done = false;
+      const finish = () => { if (done) return; done = true; resolve(); };
+      u.onend = finish;
+      u.onerror = finish;
+      // Chrome 偶尔不触发 onend，按长度兜底
+      setTimeout(finish, Math.min(15000, 1500 + text.length * 110));
+      speechSynthesis.speak(u);
+      window.__lastUtterance = u;           // 防 GC 导致 onend 丢失
     });
-    return out;
   }
 
-  // ---------- 录音（PCM -> WAV） ----------
-  let recorder = null;
+  function stopSpeaking() {
+    try { speechSynthesis.cancel(); } catch { /* ignore */ }
+  }
 
-  async function startRecording() {
+  // ---------- 录音 + 静音自动停止 ----------
+  async function recordWithVAD() {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     const ctx = new AudioContext();
     if (ctx.state === "suspended") await ctx.resume();
     const source = ctx.createMediaStreamSource(stream);
     const proc = ctx.createScriptProcessor(4096, 1, 1);
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 1024;
     const chunks = [];
     proc.onaudioprocess = (e) => chunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+    source.connect(analyser);
     source.connect(proc);
     proc.connect(ctx.destination);
-    recorder = { stream, ctx, source, proc, chunks, sampleRate: ctx.sampleRate, startedAt: performance.now() };
-  }
 
-  async function stopRecording() {
-    const r = recorder;
-    recorder = null;
-    if (!r) return null;
-    r.proc.disconnect();
-    r.source.disconnect();
-    r.stream.getTracks().forEach((t) => t.stop());
-    await r.ctx.close();
-    const length = r.chunks.reduce((n, c) => n + c.length, 0);
+    const startedAt = performance.now();
+    let spoke = false;
+    let silenceSince = 0;
+
+    await new Promise((resolve) => {
+      const timer = setInterval(() => {
+        const buf = new Uint8Array(analyser.fftSize);
+        analyser.getByteTimeDomainData(buf);
+        let sum = 0;
+        for (let i = 0; i < buf.length; i++) {
+          const d = (buf[i] - 128) / 128;
+          sum += d * d;
+        }
+        const rms = Math.sqrt(sum / buf.length);
+        const now = Date.now();
+        if (rms > 0.02) { spoke = true; silenceSince = 0; }
+        else if (spoke) {
+          if (!silenceSince) silenceSince = now;
+          else if (now - silenceSince > 1400) { clearInterval(timer); resolve(); }
+        }
+        if (performance.now() - startedAt > 20000) { clearInterval(timer); resolve(); }
+      }, 120);
+    });
+
+    proc.disconnect();
+    source.disconnect();
+    analyser.disconnect();
+    stream.getTracks().forEach((t) => t.stop());
+    await ctx.close();
+
+    const length = chunks.reduce((n, c) => n + c.length, 0);
     const merged = new Float32Array(length);
     let offset = 0;
-    r.chunks.forEach((c) => { merged.set(c, offset); offset += c.length; });
-    return new Blob([encodeWAV(merged, r.sampleRate)], { type: "audio/wav" });
+    chunks.forEach((c) => { merged.set(c, offset); offset += c.length; });
+    return {
+      blob: new Blob([encodeWAV(merged, ctx.sampleRate)], { type: "audio/wav" }),
+      studyMs: Math.round(performance.now() - startedAt),
+      spoke,
+    };
   }
 
   function encodeWAV(samples, sampleRate) {
@@ -316,85 +332,262 @@
     return btoa(bin);
   }
 
-  $("record").addEventListener("click", async () => {
-    try {
-      await handleRecordClick();
-    } catch (err) {
-      state.recording = false;
-      recorder = null;
-      $("record").disabled = false;
-      $("record").textContent = "重新跟读";
-      $("result").className = "result fail";
-      $("result").textContent = "出错：" + (err?.message || err);
-    }
-  });
+  // ---------- 渲染 ----------
+  function renderHeader() {
+    const p = state.profile;
+    const done = state.items.filter((i) => i.done).length;
+    $("title").textContent =
+      `${state.plan?.title || "跟读教练"}${state.items.length ? ` · ${done}/${state.items.length} 句` : ""}`;
+    if (!p) return;
+    $("sub").innerHTML =
+      `<span class="chip">${p.level_label}</span>目标 ${p.target_words[0]}-${p.target_words[1]} 词` +
+      ` · 每 ${p.interval_minutes} 分钟一句` + (state.note ? ` · ${state.note}` : "");
+  }
 
-  async function handleRecordClick() {
-    if (!state.recording) {
-      await startRecording();
-      state.recording = true;
-      $("record").textContent = "停止并提交";
-      $("result").className = "result recording";
-      $("result").textContent = "正在录音… 先读英文，再说出中文意思。";
-      return;
-    }
+  function renderNext() {
+    const upcoming = state.items
+      .filter((i) => !i.done && (!state.activeItem || i.seq > state.activeItem.seq))
+      .slice(0, 4);
+    $("nextCount").textContent = upcoming.length ? `接下来 ${upcoming.length} 句` : "";
+    $("next").innerHTML = upcoming.length
+      ? upcoming.map((i) => `<li><span class="t">${fmt(i.start_ms)}</span>
+          <span class="txt">${escapeHtml(i.english)}</span></li>`).join("")
+      : `<li class="empty">学完啦，换部片或复习错题</li>`;
+  }
 
-    state.recording = false;
+  function renderHistory() {
+    $("history").innerHTML = state.history.length
+      ? state.history.slice(0, 6).map((h) => `<li><span class="t">${h.at}</span>
+          <span class="txt">${escapeHtml(h.english || "")}</span>
+          <span class="sc ${h.passed ? "pass" : "fail"}">${h.score}</span></li>`).join("")
+      : `<li class="empty">还没有跟读记录</li>`;
+  }
+
+  function escapeHtml(s) {
+    return String(s || "").replace(/[&<>"']/g, (c) => (
+      { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]
+    ));
+  }
+
+  function setStatus(text, idle = false) {
+    const el = $("status");
+    el.textContent = text;
+    el.className = "status" + (idle ? " idle" : "");
+  }
+
+  function showCard(item) {
+    $("progress").textContent = `第 ${item.seq} / ${state.items.length} 句 · ${fmt(item.start_ms)}`;
+    $("en").innerHTML = highlight(item.english, item.focus_words);
+    $("zh").textContent = item.chinese || "";
+    $("badges").innerHTML = "";
+    $("grammar").innerHTML = "";
+    $("result").className = "result";
     $("record").disabled = true;
-    $("record").textContent = "评分中…";
-    const startedAt = recorder?.startedAt || performance.now();
-    const blob = await stopRecording();
-    if (!blob) return;
-    const item = state.activeItem;
-    if (!item) throw new Error("没有待评分的句子");
-    const studyMs = Math.round(performance.now() - startedAt);
+    $("record").textContent = "重读一遍";
+    $("card").classList.remove("hidden");
+    $("idle").classList.add("hidden");
+    renderNext();
+    loadBrief(item);
+  }
 
-    const resp = await send({
-      type: "SUBMIT_ATTEMPT",
-      sessionId: state.sessionId,
-      planItemId: item.id,
-      studyMs,
-      audioBase64: toBase64(new Uint8Array(await blob.arrayBuffer())),
+  async function loadBrief(item) {
+    const brief = await send({ type: "BRIEF", itemId: item.id });
+    if (!brief || !brief.ok || state.activeItem !== item) return;
+    const d = brief.data;
+    const badges = [];
+    if (d.cefr) badges.push(`<span>${escapeHtml(d.cefr)}</span>`);
+    if (d.ielts) badges.push(`<span>雅思 ${escapeHtml(d.ielts)}</span>`);
+    if ((d.gre_words || []).length) badges.push(`<span class="gre">GRE ${escapeHtml(d.gre_words.join(" / "))}</span>`);
+    (d.words || []).slice(0, 4).forEach((w) => {
+      badges.push(`<span>${escapeHtml(w.word)} ${escapeHtml(w.meaning)}</span>`);
     });
+    $("badges").innerHTML = badges.join("");
+    $("grammar").innerHTML = (d.grammar || [])
+      .slice(0, 2).map((g) => `<div><b>${escapeHtml(g.point)}</b>：${escapeHtml(g.explain)}</div>`).join("");
+  }
 
-    $("record").disabled = false;
-    $("record").textContent = "重新跟读";
-    if (!resp || !resp.ok) {
-      $("result").className = "result fail";
-      $("result").textContent = "评分失败：" + (resp?.error || "未知错误");
+  function hideCard() {
+    state.activeItem = null;
+    state.running = false;
+    $("card").classList.add("hidden");
+    $("idle").classList.remove("hidden");
+    renderNext();
+  }
+
+  function highlight(text, words) {
+    if (!words || !words.length) return escapeHtml(text);
+    let out = escapeHtml(text);
+    words.forEach((w) => {
+      const word = (w.word || "").trim();
+      if (!word) return;
+      const re = new RegExp(`\\b(${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})\\b`, "ig");
+      out = out.replace(re, "<mark>$1</mark>");
+    });
+    return out;
+  }
+
+  // ---------- 一次完整学习循环 ----------
+  const GRADE_TEXT = {
+    retry: "还差一点", pass: "通过", good: "很好", perfect: "完美",
+  };
+
+  async function runCycle(item) {
+    const token = ++state.cycleToken;
+    state.running = true;
+    $("record").disabled = true;
+    $("result").className = "result";
+
+    const alive = () => token === state.cycleToken && state.activeItem === item;
+
+    setStatus("听我读一遍…");
+    await speak(item.english, "en");
+    if (!alive()) return;
+
+    if (item.chinese) {
+      setStatus("再听中文意思…");
+      await speak(item.chinese.replace(/[，。！？、]/g, "，"), "zh");
+      if (!alive()) return;
+    }
+
+    let attempt = 0;
+    let last = null;
+    while (attempt < 3) {
+      attempt += 1;
+      setStatus(attempt === 1 ? "请跟读，读完停一下" : `再来一次（第 ${attempt} 遍）`);
+      await sleep(500);
+      if (!alive()) return;
+
+      let rec;
+      try {
+        rec = await recordWithVAD();
+      } catch (err) {
+        setStatus("麦克风不可用，点“重读一遍”手动重试", true);
+        $("record").disabled = false;
+        return;
+      }
+      if (!alive()) return;
+      if (!rec.spoke || rec.blob.size < 3000) {
+        setStatus("没听到声音，再大声一点");
+        continue;
+      }
+
+      setStatus("评分中，稍等十几秒…");
+      const resp = await send({
+        type: "SUBMIT_ATTEMPT",
+        sessionId: state.sessionId,
+        planItemId: item.id,
+        studyMs: rec.studyMs,
+        audioBase64: toBase64(new Uint8Array(await rec.blob.arrayBuffer())),
+      });
+      if (!alive()) return;
+      if (!resp || !resp.ok) {
+        setStatus("评分失败：" + (resp?.error || "未知错误"), true);
+        $("record").disabled = false;
+        return;
+      }
+
+      const d = resp.data;
+      last = d;
+      if (!d.complete) {
+        setStatus("这句没念完整，再听一遍");
+        await speak(item.english, "en");
+        if (!alive()) return;
+        continue;
+      }
+
+      showResult(d, item);
       return;
     }
-    const d = resp.data;
-    $("result").className = "result " + (d.passed ? "pass" : "fail");
-    $("result").textContent =
-      `${d.passed ? "✅ 通过" : "再练一次"}  分数 ${d.score}\n` +
-      `发音：${d.pronunciation_feedback}\n含义：${d.meaning_feedback}`;
 
-    const now = new Date();
-    state.history.unshift({
-      at: `${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")} ` +
-          now.toTimeString().slice(0, 5),
-      english: item.english,
-      score: d.score,
-      passed: d.passed,
-    });
-    renderHistory();
+    // 几次都没念完整：仍然回显最后一次的纠错要点，避免用户没有反馈
+    if (last) {
+      showResult(last, item);
+      setStatus("这句没念完整，按纠错要点再读一遍", true);
+      $("record").disabled = false;
+      return;
+    }
+    setStatus("没听到声音，点“重读一遍”再来", true);
+    $("record").disabled = false;
+  }
 
-    if (d.passed) {
+  function showResult(d, item) {
+    const passed = d.passed;
+    $("result").className = "result show";
+    $("scoreNum").textContent = d.score;
+    $("scoreNum").className = "scoreNum " + (passed ? "pass" : "fail");
+    $("scoreTag").textContent = (GRADE_TEXT[d.grade] || "") + (passed ? " · 已通过" : " · 需要再练");
+    $("dims").innerHTML =
+      `准确 ${d.accuracy} · 流利 ${d.fluency} · 发音 ${d.pronunciation} · 语调 ${d.prosody}`;
+    const fixes = (d.corrections || []).slice(0, 3);
+    const cut = (t, n) => {
+      t = String(t || "");
+      return t.length > n ? t.slice(0, n) + "…" : t;
+    };
+    $("corrections").innerHTML = fixes
+      .map((c) => `<div><b>${escapeHtml(cut(c.detail || c.type || "注意", 80))}</b>${c.tip ? " —— " + escapeHtml(cut(c.tip, 40)) : ""}</div>`)
+      .join("");
+    $("feedback").textContent = d.overall_feedback || "";
+
+    // 学习要点：以本次评分返回的难度/语法为准补全
+    if (d.level && d.level.cefr) {
+      const badges = [`<span>${escapeHtml(d.level.cefr)}</span>`];
+      if (d.level.ielts) badges.push(`<span>雅思 ${escapeHtml(d.level.ielts)}</span>`);
+      if ((d.level.gre_words || []).length) {
+        badges.push(`<span class="gre">GRE ${escapeHtml(d.level.gre_words.join(" / "))}</span>`);
+      }
+      (d.words || []).slice(0, 4).forEach((w) => {
+        badges.push(`<span>${escapeHtml(w.word)} ${escapeHtml(w.meaning)}</span>`);
+      });
+      $("badges").innerHTML = badges.join("");
+      $("grammar").innerHTML = (d.grammar || []).slice(0, 2)
+        .map((g) => `<div><b>${escapeHtml(g.point)}</b>：${escapeHtml(g.explain)}</div>`).join("");
+    }
+
+    if (d.complete !== false) {
+      state.history.unshift({
+        at: formatNow(),
+        english: item.english,
+        score: d.score,
+        passed: passed,
+      });
+      renderHistory();
+    }
+
+    if (passed) {
+      setStatus("通过，继续看电影", true);
       item.done = true;
       renderHeader();
-      setTimeout(() => { hideCard(); resumeVideo(); }, 1600);
+      setTimeout(() => {
+        hideCard();
+        resumeVideo();
+      }, 2600);
+    } else {
+      setStatus("再读一遍会更好", true);
+      $("record").disabled = false;
+      $("record").textContent = "再读一遍";
     }
   }
 
-  $("replay").addEventListener("click", () => {
-    const v = findVideo();
-    if (!v || !state.activeItem) return;
-    v.currentTime = state.activeItem.start_ms / 1000;
-    v.play();
+  function formatNow() {
+    const d = new Date();
+    return `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")} ` +
+      d.toTimeString().slice(0, 5);
+  }
+
+  $("record").addEventListener("click", async () => {
+    if (!state.activeItem || state.running) return;
+    try {
+      await runCycle(state.activeItem);
+    } catch (err) {
+      setStatus("出错：" + (err?.message || err), true);
+      $("record").disabled = false;
+    }
   });
 
   $("skip").addEventListener("click", () => {
+    state.cycleToken += 1;
+    state.running = false;
+    stopSpeaking();
     hideCard();
     resumeVideo();
   });
@@ -416,6 +609,7 @@
         state.activeItem = item;
         v.pause();
         showCard(item);
+        runCycle(item);
         return;
       }
     }
@@ -423,7 +617,7 @@
 
   setInterval(tick, 250);
 
-  // ---------- 初始化：读画像 -> 计划 -> 会话 ----------
+  // ---------- 初始化 ----------
   async function init() {
     layout();
     const title = guessTitle();
