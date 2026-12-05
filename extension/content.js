@@ -1927,12 +1927,12 @@
     return new Promise((resolve) => {
       const gate = $("verGate");
       $("verWho").textContent =
-        `当前插件 ${info.mine}，后端 ${info.server || "?"} 要求至少 ${info.min}。` +
+        `当前插件 ${info.mine}，后端 ${info.server || "?"} 要求插件至少 ${info.min}。` +
         "插件和后端的接口对不上，这一版先不学习。";
       $("verHow").innerHTML =
         "更新方法：<br>" +
         "1. 点下面的「打开扩展管理页」（或手动在地址栏输入 <b>chrome://extensions</b>）；<br>" +
-        "2. 找到「AI 英语跟读教练」，点卡片上的刷新图标 ↻；<br>" +
+        "2. 找到「AI 英语跟读教练」，点卡片右下角的刷新按钮；<br>" +
         "3. 回到这个页面按 F5 刷新。";
       $("verErr").textContent = "";
       const close = (value) => {
@@ -1946,7 +1946,7 @@
           close("opened");
         } else {
           $("verErr").textContent =
-            "浏览器没让自动打开：请复制 chrome://extensions 到地址栏，回车后点插件的刷新图标。";
+            "浏览器没让自动打开：请复制 chrome://extensions 到地址栏，回车后点插件的刷新按钮。";
         }
       };
       $("verSkip").onclick = () => close("skip");
@@ -2089,7 +2089,7 @@
       const choice = await showVersionCard(ver);
       $("idle").classList.remove("hidden");
       if (choice === "opened") {
-        $("idle").innerHTML = "扩展管理页已经打开：点插件的刷新图标，然后回到这里按 F5。" +
+        $("idle").innerHTML = "扩展管理页已经打开：点插件的刷新按钮，然后回到这里按 F5。" +
           '<div class="fixRow"><button class="ghost" data-reload="1">我刷新过了，重新检查</button></div>';
       } else {
         $("idle").innerHTML = "这一版先不学，只看电影。" +
