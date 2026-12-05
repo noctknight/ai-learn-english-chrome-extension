@@ -610,6 +610,16 @@
     retry: "还差一点", pass: "通过", good: "很好", perfect: "完美",
   };
 
+  // 面向小朋友的完整播报：中文讲解用 zh 声线，英文原文/单词用 en 声线，不要混着读
+  const sayZh = (text) => speak(text, "zh");
+  const sayEn = (text) => speak(text, "en");
+  const tidyZh = (t) => String(t || "").replace(/[「」“”《》"]/g, "").trim();
+  const shortTip = (d) => {
+    const c = (d.corrections || [])[0];
+    const raw = c ? String(c.tip || c.detail || "") : "";
+    return raw.replace(/[。，,！!？?；;：:、]/g, " ").replace(/\s+/g, " ").trim().slice(0, 26);
+  };
+
   const WORD_PASS = 60;
 
   // 先学单词：每个词先听示范，再跟读，最多两遍，全部过完才进整句
@@ -625,7 +635,13 @@
       const w = words[i];
       const meaning = w.meaning ? `（${w.meaning}）` : "";
       setStatus(`单词 ${i + 1}/${words.length}：${w.word}${meaning}`);
-      await speak(w.word, "en");
+      await sayEn(w.word);
+      if (!alive()) return false;
+      if (w.meaning) {
+        await sayZh(`意思是，${tidyZh(w.meaning)}。`);
+        if (!alive()) return false;
+      }
+      await sayZh("跟我读一遍。");
       if (!alive()) return false;
 
       let ok = false;
@@ -665,9 +681,13 @@
         ok = d.passed;
         if (ok) {
           setStatus(`单词 ${w.word}：${d.score} 分 ✓`);
+          await sayZh("非常棒。");
+          if (!alive()) return false;
         } else {
           const fix = (d.corrections || [])[0];
           setStatus(`单词 ${w.word}：${d.score} 分 —— ${fix ? (fix.tip || fix.detail) : "再清晰一点"}`);
+          await sayZh("让我们再试一次。");
+          if (!alive()) return false;
         }
       }
       await sleep(400);
@@ -683,6 +703,7 @@
 
     const alive = () => token === state.cycleToken && state.activeItem === item;
 
+    setStatus("暂停一下…");
     // 拆词结果可能还没回来，先等它，再进入单词阶段
     if (!state.briefs[item.id]) await loadBrief(item);
     if (!alive()) return;
@@ -690,8 +711,20 @@
     const wordsDone = await drillWords(item, alive);
     if (!alive() || !wordsDone) return;
 
-    setStatus("听整句…");
-    await speak(item.english, "en");
+    setStatus("暂停一下…");
+    await sayZh("暂停一下。");
+    if (!alive()) return;
+    await sayEn(item.english);
+    if (!alive()) return;
+    if (item.chinese) {
+      await sayZh(`这句话的意思是，${tidyZh(item.chinese)}。`);
+      if (!alive()) return;
+    }
+
+    setStatus("整句跟读一下…");
+    await sayZh("整句跟读一下。");
+    if (!alive()) return;
+    await sayEn(item.english);
     if (!alive()) return;
 
     let attempt = 0;
@@ -799,18 +832,26 @@
     }
 
     if (passed) {
+      const advice = shortTip(d);
+      const line = advice
+        ? `非常棒。要是${advice}，就更好了。我们继续看哦。`
+        : "非常棒。我们继续看哦。";
       setStatus("通过，继续看电影", true);
       item.done = true;
       renderHeader();
-      setTimeout(() => {
+      const token = state.cycleToken;
+      sayZh(line).then(() => {
+        if (token !== state.cycleToken) return;   // 期间按了跳过或换了句子
         hideCard();
         resumeVideo();
-      }, 2600);
+      });
     } else {
       if (d.next_action === "drill_word" && d.focus_word) {
         setStatus(`先补 ${d.focus_word} 这个单词，再点重读`, true);
+        sayZh("让我们再试一次。先练一下这个单词。").then(() => sayEn(d.focus_word));
       } else {
         setStatus("再读一遍会更好", true);
+        sayZh("让我们再试一次。");
       }
       $("record").disabled = false;
       $("record").textContent = "再读一遍";
