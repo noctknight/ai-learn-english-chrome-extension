@@ -47,6 +47,7 @@ def main() -> int:
     ap.add_argument("--api", default="http://127.0.0.1:8000")
     ap.add_argument("--plan-id", type=int, default=1)
     ap.add_argument("--headless", action="store_true", help="无头模式（部分环境扩展不加载）")
+    ap.add_argument("--page-title", default="", help="页面模拟的片名，默认用计划标题；可传中文名验证别名匹配")
     args = ap.parse_args()
 
     plan = http_json(f"{args.api}/plans/{args.plan_id}")
@@ -62,7 +63,7 @@ def main() -> int:
     wav_path = tmp / "media.wav"
     make_silence(wav_path, duration)
     wav_bytes = wav_path.read_bytes()
-    page_html = HTML.format(title=plan["title"])
+    page_html = HTML.format(title=args.page_title or plan["title"])
 
     from playwright.sync_api import sync_playwright
 

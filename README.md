@@ -33,10 +33,10 @@ cd ~/git/ai-learning-api
 python3.12 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env    # 填入方舟 API Key
-python -m uvicorn app.main:app --port 8000
+./scripts/dev.sh        # 自动释放 8000 端口并启动
 ```
 
-接口文档：<http://127.0.0.1:8000/docs>
+接口文档：<http://127.0.0.1:8000/docs>。`scripts/dev.sh` 会先杀掉占用端口的旧进程，避免改了代码但旧服务还在跑。
 
 ### 1. 生成学习计划
 
@@ -69,7 +69,7 @@ cat data/events/$(date +%F).jsonl            # 逐条学习事件
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | POST | `/plans/generate` | ReAct Agent 生成学习计划 |
-| GET | `/plans/match?title=` | 插件按片名匹配计划 |
+| GET | `/plans/match?title=` | 插件按片名匹配计划（支持中英文别名与站点长标题） |
 | GET | `/plans/{id}` | 计划详情与句子 |
 | POST | `/plans/{id}/start` | 开始会话，返回全部句子与进度 |
 | POST | `/sessions/{id}/attempt` | 上传跟读录音，评分并记录 |

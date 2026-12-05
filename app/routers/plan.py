@@ -1,5 +1,6 @@
 """学习计划：生成、查询、影片匹配。"""
 import json
+import re
 from concurrent.futures import ThreadPoolExecutor
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -34,6 +35,7 @@ def generate_plan(payload: PlanGenerateRequest, db: Session = Depends(get_db)):
 
     movie = result.get("movie") or {}
     title = movie.get("name") or payload.movie
+    aliases = list(dict.fromkeys([payload.movie.strip(), title]))  # 用户输入 + TMDB 名，中文名也能匹配
 
     plan = LearningPlan(
         user_id=payload.user_id,
@@ -42,6 +44,7 @@ def generate_plan(payload: PlanGenerateRequest, db: Session = Depends(get_db)):
         subtitle_path=result["subtitle_path"],
         age_group=payload.age_group,
         item_count=len(result["selected"]),
+        aliases=json.dumps(aliases, ensure_ascii=False),
         trace_json=json.dumps(result["trace"], ensure_ascii=False),
     )
     db.add(plan)
@@ -99,18 +102,50 @@ def list_plans(db: Session = Depends(get_db)):
     return out
 
 
+_PUNCT = re.compile(r"[\s\-_·:：,，.。!！?？'\"“”‘’()（）\[\]【】/|]+")
+
+
+def _norm_title(text: str) -> str:
+    """归一化片名：去掉空格标点、统一小写，避免“疯狂动物城-电影-高清”这类站点标题干扰。"""
+    return _PUNCT.sub("", (text or "").lower())
+
+
+def _match_score(plan: LearningPlan, query: str) -> int:
+    names = [plan.title]
+    try:
+        names += json.loads(plan.aliases or "[]")
+    except json.JSONDecodeError:
+        pass
+    best = 0
+    for name in names:
+        norm = _norm_title(name)
+        if len(norm) < 2:
+            continue
+        if norm == query:
+            return 1000
+        if norm in query:          # 站点标题里包含计划片名，如 “疯狂动物城-电影-高清完整版”
+            best = max(best, len(norm))
+        elif len(query) >= 3 and query in norm:
+            best = max(best, len(query))
+    return best
+
+
 @router.get("/match", response_model=MatchOut)
 def match_plan(title: str, db: Session = Depends(get_db)):
-    """按影片名匹配已有计划（Chrome 插件打开爱奇艺时调用）。"""
-    plan = (
-        db.query(LearningPlan)
-        .filter(LearningPlan.title.contains(title))
-        .order_by(LearningPlan.id.desc())
-        .first()
-    )
-    if not plan:
+    """按影片名匹配已有计划（Chrome 插件打开爱奇艺时调用，支持中英文与站点标题）。"""
+    query = _norm_title(title)
+    if not query:
         return MatchOut(matched=False)
-    return MatchOut(matched=True, plan_id=plan.id, title=plan.title, item_count=plan.item_count)
+    best_plan, best_score = None, 0
+    for plan in db.query(LearningPlan).order_by(LearningPlan.id.desc()).all():
+        score = _match_score(plan, query)
+        if score > best_score:
+            best_plan, best_score = plan, score
+    if not best_plan:
+        return MatchOut(matched=False)
+    return MatchOut(
+        matched=True, plan_id=best_plan.id, title=best_plan.title, item_count=best_plan.item_count
+    )
 
 
 @router.get("/{plan_id}", response_model=PlanOut)

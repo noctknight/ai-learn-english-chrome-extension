@@ -4,7 +4,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from .config import settings
-from .database import Base, SessionLocal, engine
+from .database import Base, SessionLocal, engine, ensure_sqlite_columns
 from .routers import analysis, plan, records, reviews, session, stats, users, words
 from .seed import seed_database
 from .worker.local_worker import worker
@@ -37,6 +37,7 @@ def create_app() -> FastAPI:
     )
 
     Base.metadata.create_all(bind=engine)
+    ensure_sqlite_columns()
     db = SessionLocal()
     try:
         seeded = seed_database(db)

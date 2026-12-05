@@ -18,3 +18,16 @@ def get_db():
         yield db
     finally:
         db.close()
+
+
+def ensure_sqlite_columns():
+    """轻量迁移：给已存在的老库补新增列（SQLite 不支持 create_all 加列）。"""
+    if not settings.database_url.startswith("sqlite"):
+        return
+    with engine.begin() as conn:
+        rows = conn.exec_driver_sql("PRAGMA table_info(learning_plans)").fetchall()
+        cols = {r[1] for r in rows}
+        if cols and "aliases" not in cols:
+            conn.exec_driver_sql(
+                "ALTER TABLE learning_plans ADD COLUMN aliases TEXT DEFAULT '[]'"
+            )

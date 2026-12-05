@@ -116,6 +116,7 @@ class LearningPlan(Base):
     age_group: Mapped[str] = mapped_column(String(32), default="kid")  # kid / adult
     status: Mapped[str] = mapped_column(String(32), default="ready")   # ready / learning / done
     item_count: Mapped[int] = mapped_column(Integer, default=0)
+    aliases: Mapped[str] = mapped_column(Text, default="[]")           # 片名别名 JSON（中英双语，供插件匹配）
     trace_json: Mapped[str] = mapped_column(Text, default="[]")
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), index=True)
 
