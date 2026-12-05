@@ -40,6 +40,20 @@ cp .env.example .env    # 填入方舟 API Key
 
 接口文档：<http://127.0.0.1:8000/docs>。`scripts/dev.sh` 会先杀掉占用端口的旧进程，避免改了代码但旧服务还在跑。
 
+### 后端常驻（推荐）
+
+插件没法替你启动本地进程（浏览器扩展没有执行系统命令的权限），所以把后端交给 launchd 常驻，开机自启、崩溃自动拉起：
+
+```bash
+./scripts/service.sh install     # 安装并启动，写入 ~/Library/LaunchAgents/com.aienglish.coach.plist
+./scripts/service.sh status      # 看状态与 /health
+./scripts/service.sh restart     # 改完代码重启
+./scripts/service.sh stop        # 改代码前先停，避免 KeepAlive 把旧进程拉回来
+./scripts/service.sh uninstall   # 卸载，恢复手动启动
+```
+
+日志在 `/tmp/ai-coach.log`。装上之后就不用再记着"先起服务"，插件探测到连不上时也会直接提示启动方式。
+
 ### 1. 生成学习计划
 
 ```bash
