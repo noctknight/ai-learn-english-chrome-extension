@@ -1208,7 +1208,16 @@
     await sayZh("继续欣赏电影吧。");
     if (!alive()) return;
     hideCard();
-    resumeVideo();
+    replayLine(item);      // 学完再听一次电影里的原话
+  }
+
+  // 学完这一句后跳回句首，把电影原声重放一遍：学过 → 再听真人怎么说，闭环
+  function replayLine(item) {
+    const v = findVideo();
+    if (!v || !item || item.start_ms == null) { resumeVideo(); return; }
+    const from = Math.max(0, (item.start_ms + (state.offsetMs || 0) - 300) / 1000);
+    try { v.currentTime = from; } catch (e) { /* 直播流不能 seek，直接接着放 */ }
+    v.play().catch(() => {});
   }
 
   // 只把评分渲染到面板上；说话由 runCycle 顺序 await，才能自动接下一遍录音
