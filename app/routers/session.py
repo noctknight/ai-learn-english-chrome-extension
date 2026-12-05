@@ -61,11 +61,15 @@ async def submit_attempt(
 ):
     """上传跟读录音：音频模型评分，即时更新计划项，事件交给 self-host worker 落盘。"""
     session = db.get(StudySession, session_id)
-    if not session:
-        raise HTTPException(status_code=404, detail="会话不存在")
     item = db.get(PlanItem, plan_item_id)
-    if not item or item.plan_id != session.plan_id:
+    if not item:
         raise HTTPException(status_code=404, detail="计划项不存在")
+    # 会话可能早就失效（清过数据 / 换过 db / 服务重装）：按计划项补建一个，别让用户白读一遍
+    if not session or session.plan_id != item.plan_id:
+        session = StudySession(user_id=None, plan_id=item.plan_id)
+        db.add(session)
+        db.commit()
+        db.refresh(session)
 
     audio_bytes = await audio.read()
     if not audio_bytes:
@@ -81,7 +85,7 @@ async def submit_attempt(
     invalid = validity.judge(item.english, base, max(0, study_ms), voiced_ratio)
     if invalid:
         return AttemptResult(
-            plan_item_id=item.id, complete=base["complete"], score=0, grade="retry",
+            plan_item_id=item.id, session_id=session.id, complete=base["complete"], score=0, grade="retry",
             passed=False, best_score=item.best_score, done=item.done,
             recognized_english=base["recognized_english"],
             recognized_chinese=base["recognized_chinese"],
@@ -134,7 +138,7 @@ async def submit_attempt(
     )
 
     return AttemptResult(
-        plan_item_id=item.id, complete=True, score=score, grade=grade,
+        plan_item_id=item.id, session_id=session.id, complete=True, score=score, grade=grade,
         passed=passed, best_score=item.best_score, done=item.done,
         recognized_english=verdict["recognized_english"],
         recognized_chinese=verdict["recognized_chinese"],
@@ -159,11 +163,14 @@ async def submit_word(
 ):
     """单词级跟读：先学单词阶段用，只判这一个词念对没念对，不动句子进度。"""
     session = db.get(StudySession, session_id)
-    if not session:
-        raise HTTPException(status_code=404, detail="会话不存在")
     item = db.get(PlanItem, plan_item_id)
-    if not item or item.plan_id != session.plan_id:
+    if not item:
         raise HTTPException(status_code=404, detail="计划项不存在")
+    if not session or session.plan_id != item.plan_id:
+        session = StudySession(user_id=None, plan_id=item.plan_id)
+        db.add(session)
+        db.commit()
+        db.refresh(session)
     word = (word or "").strip()
     if not word:
         raise HTTPException(status_code=400, detail="单词为空")
@@ -181,7 +188,7 @@ async def submit_word(
     invalid = validity.judge_word(word, base, max(0, study_ms), voiced_ratio)
     if invalid:
         return WordAttemptResult(
-            word=word, complete=base["complete"], score=0, grade="retry", passed=False,
+            word=word, session_id=session.id, complete=base["complete"], score=0, grade="retry", passed=False,
             recognized_english=base["recognized_english"],
             accuracy=base["accuracy"], fluency=base["fluency"],
             pronunciation=base["pronunciation"], prosody=base["prosody"],
@@ -192,6 +199,7 @@ async def submit_word(
     verdict = base
     return WordAttemptResult(
         word=word,
+        session_id=session.id,
         complete=verdict["complete"],
         score=verdict["score"],
         grade=verdict["grade"],
@@ -209,8 +217,9 @@ async def submit_word(
 @router.post("/sessions/{session_id}/end", response_model=SessionEndOut)
 def end_session(session_id: int, db: Session = Depends(get_db)):
     session = db.get(StudySession, session_id)
-    if not session:
-        raise HTTPException(status_code=404, detail="会话不存在")
+    if not session:      # 会话已被清理：当作正常结束，不要在前端弹红字
+        return SessionEndOut(session_id=session_id, watched_ms=0, total_score=0,
+                             passed_items=0, ended_at=datetime.now())
     session.ended_at = datetime.now()
     session.status = "ended"
 

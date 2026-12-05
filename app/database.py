@@ -35,3 +35,13 @@ def ensure_sqlite_columns():
         cols = {r[1] for r in rows}
         if cols and "ma_session_id" not in cols:
             conn.exec_driver_sql("ALTER TABLE study_sessions ADD COLUMN ma_session_id VARCHAR(64)")
+        rows = conn.exec_driver_sql("PRAGMA table_info(sentence_briefs)").fetchall()
+        cols = {r[1] for r in rows}
+        if cols:
+            for col, ddl in (
+                ("literal", "ALTER TABLE sentence_briefs ADD COLUMN literal VARCHAR(512) DEFAULT ''"),
+                ("movie_note", "ALTER TABLE sentence_briefs ADD COLUMN movie_note VARCHAR(512) DEFAULT ''"),
+                ("version", "ALTER TABLE sentence_briefs ADD COLUMN version INTEGER DEFAULT 0"),
+            ):
+                if col not in cols:
+                    conn.exec_driver_sql(ddl)

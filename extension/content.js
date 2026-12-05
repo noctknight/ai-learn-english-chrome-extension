@@ -761,6 +761,24 @@
   const WORD_PASS = 60;
 
   // 先学单词：每个词先听示范，再跟读，最多两遍，全部过完才进整句
+  const isSessionGone = (msg) => /会话不存在|session .*not .*found/i.test(String(msg || ""));
+
+  // 会话在库里没了（清过数据 / 换了 db / 服务重装）：静默重建，把进度按 id 并回本地
+  async function restartSession() {
+    if (!state.planId) return false;
+    const s = await send({ type: "START_SESSION", planId: state.planId });
+    if (!s || !s.ok) return false;
+    state.sessionId = s.data.session_id;
+    const byId = new Map(state.items.map((i) => [i.id, i]));
+    (s.data.items || []).forEach((it) => {
+      const old = byId.get(it.id);
+      if (old) Object.assign(old, it);
+      else state.items.push(it);
+    });
+    renderNext();
+    return true;
+  }
+
   async function drillWords(item, alive) {
     const brief = state.briefs[item.id];
     const words = ((brief && brief.words) || [])
@@ -776,7 +794,9 @@
       await sayEn(w.word);
       if (!alive()) return false;
       if (w.meaning) {
-        await sayZh(`意思是，${tidyZh(w.meaning)}。`);
+        // 词义已经带“电影里指…通常指…”这种对比时，直接念，别再加“意思是”套一层
+        const m = tidyZh(w.meaning);
+        await sayZh(/电影里(指|是|说)|电影中指/.test(m) ? `${m}。` : `意思是，${m}。`);
         if (!alive()) return false;
       }
       await sayZh("跟我读一遍。");
@@ -808,7 +828,7 @@
         }
 
         setStatus(`评分中：${w.word}`);
-        const resp = await send({
+        const payload = {
           type: "SUBMIT_WORD",
           sessionId: state.sessionId,
           planItemId: item.id,
@@ -816,8 +836,14 @@
           studyMs: rec.studyMs,
           voicedRatio: rec.voicedRatio,
           audioBase64: toBase64(new Uint8Array(await rec.blob.arrayBuffer())),
-        });
+        };
+        let resp = await send(payload);
         if (!alive()) return false;
+        if (resp && !resp.ok && isSessionGone(resp.error) && await restartSession()) {
+          resp = await send({ ...payload, sessionId: state.sessionId });   // 会话重建后补一次
+          if (!alive()) return false;
+        }
+        if (resp && resp.ok && resp.data && resp.data.session_id) state.sessionId = resp.data.session_id;
         if (!resp || !resp.ok) {
           // 单词判分失败不该卡住整节课：提示一下，跳过这个词继续
           setStatus("单词评分失败（" + String(resp?.error || "本地服务无响应").slice(0, 40) + "），先跳过", true);
@@ -877,7 +903,16 @@
     if (!alive()) return;
     await sayEn(item.english);
     if (!alive()) return;
-    if (item.chinese) {
+    // 整句释义以片方字幕为准；只有当字面直译会听错时，才补“原义是…电影里用来表达…”
+    const brief = state.briefs[item.id] || {};
+    const trimTail = (x) => x.replace(/[。！？!?\s]+$/, "");
+    const literal = trimTail(String(brief.literal || "").trim());
+    const note = trimTail(String(brief.movie_note || "").trim()
+      .replace(/^(其实|就是)?(是指|指的是|意思是|指)/, ""));
+    if (literal && note) {
+      await sayZh(`这句话，原义是${tidyZh(literal)}，电影里用来表达${tidyZh(note)}。`);
+      if (!alive()) return;
+    } else if (item.chinese) {
       await sayZh(`这句话的意思是，${tidyZh(item.chinese)}。`);
       if (!alive()) return;
     }
@@ -915,15 +950,21 @@
       }
 
       setStatus("评分中，几秒就好…");
-      const resp = await send({
+      const payload = {
         type: "SUBMIT_ATTEMPT",
         sessionId: state.sessionId,
         planItemId: item.id,
         studyMs: rec.studyMs,
         voicedRatio: rec.voicedRatio,
         audioBase64: toBase64(new Uint8Array(await rec.blob.arrayBuffer())),
-      });
+      };
+      let resp = await send(payload);
       if (!alive()) return;
+      if (resp && !resp.ok && isSessionGone(resp.error) && await restartSession()) {
+        resp = await send({ ...payload, sessionId: state.sessionId });     // 会话重建后补一次
+        if (!alive()) return;
+      }
+      if (resp && resp.ok && resp.data && resp.data.session_id) state.sessionId = resp.data.session_id;
       if (!resp || !resp.ok) {
         failStop("评分失败：" + (resp?.error || "未知错误") + "，点重读再试");
         return;

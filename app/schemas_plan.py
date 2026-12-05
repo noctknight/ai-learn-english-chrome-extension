@@ -108,6 +108,7 @@ class SessionStartOut(BaseModel):
 
 class AttemptResult(BaseModel):
     plan_item_id: int
+    session_id: int | None = None   # 原会话失效时后端自动补建，前端据此换绑
     complete: bool = True
     score: int
     grade: str = "pass"          # retry / pass / good / perfect
@@ -133,6 +134,7 @@ class AttemptResult(BaseModel):
 
 class WordAttemptResult(BaseModel):
     word: str
+    session_id: int | None = None
     complete: bool = True
     score: int
     grade: str = "retry"

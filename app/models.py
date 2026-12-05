@@ -191,6 +191,9 @@ class SentenceBrief(Base):
     gre_words: Mapped[str] = mapped_column(Text, default="[]")        # GRE 级难词 JSON
     words_json: Mapped[str] = mapped_column(Text, default="[]")       # [{word,cefr,meaning}]
     grammar_json: Mapped[str] = mapped_column(Text, default="[]")     # [{point,explain}]
+    literal: Mapped[str] = mapped_column(String(512), default="")      # 字面/常规译法（仅特殊用法时填）
+    movie_note: Mapped[str] = mapped_column(String(512), default="")   # 电影语境里的实际意思
+    version: Mapped[int] = mapped_column(Integer, default=0)           # 分析规则版本，升级后自动重算
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 
