@@ -1442,6 +1442,8 @@
   }
 
   // ---------- 时间轴触发 ----------
+  const TAIL_MS = 350;          // 句尾留一点余量，保证最后一个词的原声放完
+
   function tick() {
     const v = findVideo();
     if (!v) return;
@@ -1464,7 +1466,7 @@
       runCycle(item);
     };
 
-    // 每秒刷新一次“下一句还有多久”，同时把状态挂到 DOM 上方便排查
+    // 每半秒把运行状态挂到 DOM 上，方便排查
     if (!state.lastHint || Date.now() - state.lastHint > 500) {
       state.lastHint = Date.now();
       const next = state.items.find((i) => !i.done && !state.triggered.has(i.id));
@@ -1488,20 +1490,21 @@
     let lateStart = 0;
     for (const item of state.items) {
       if (item.done || state.triggered.has(item.id)) continue;
-      // 到这句的句首就暂停，从这句开始学（不再等原声台词播完）。
-      // state.offsetMs 是这部片的字幕偏移（字幕比画面慢就往后挪）
-      const startAt = item.start_ms + (state.offsetMs || 0);
-      const crossed = !jumped && prev < startAt && t >= startAt && t - startAt <= 5000;
-      const inside = !jumped && t >= startAt && t <= startAt + 1200;
+      // 让电影把这句原声完整放完，放到句尾（下一句开口）的那一下再暂停，
+      // 这样孩子先听到真人对白，再跟着学，不会把台词拦腰截断。
+      // TAIL 是留给尾音的一点余量；state.offsetMs 是这部片的字幕偏移。
+      const endAt = item.end_ms + (state.offsetMs || 0) + TAIL_MS;
+      const crossed = !jumped && prev < endAt && t >= endAt && t - endAt <= 5000;
+      const inside = !jumped && t >= endAt && t <= endAt + 1200;
       if (crossed || inside) {
         fire(item);
         return;
       }
-      // 补触发：计划还没加载完、页面卡顿或 tick 被节流时会整段错过句首窗口，
+      // 补触发：计划还没加载完、页面卡顿或 tick 被节流时会错过句尾那个瞬间，
       // 只要还没播远就补上，别让这一句永远学不到
-      if (!jumped && t > startAt && t - startAt <= 15000) {
-        if (startAt > lateStart) { lateStart = startAt; lateItem = item; }
-      } else if (!jumped && t > startAt + 15000) {
+      if (!jumped && t > endAt && t - endAt <= 15000) {
+        if (endAt > lateStart) { lateStart = endAt; lateItem = item; }
+      } else if (!jumped && t > endAt + 15000) {
         state.triggered.add(item.id);   // 早就播过去了，跳过这句，别堵住后面的
       }
     }

@@ -66,7 +66,7 @@ def main() -> int:
 
     pending = [i for i in items if not i.get("done")]
     first = (pending or items)[0]
-    # 句首暂停：seek 到句首前一点再播放，验证到句首就停
+    # 句尾暂停：seek 到句首前一点再播放，验证整句放完（到句尾）才停
     seek_to = max((first["start_ms"] - 1500) / 1000.0, 0.0)
     duration = int(max(seek_to + 30, first["end_ms"] / 1000.0 + 10))
 
@@ -184,7 +184,7 @@ def main() -> int:
         page.evaluate("const v=document.getElementById('v');"
                       f"v.currentTime={seek_to}; v.play();")
         card = ""
-        for _ in range(40):
+        for _ in range(60):
             page.wait_for_timeout(250)
             card = shadow(page, "r.shadowRoot.getElementById('card').className") or ""
             if "hidden" not in card:
@@ -195,8 +195,8 @@ def main() -> int:
         en = shadow(page, "r.shadowRoot.getElementById('en').innerText") or ""
         paused = page.evaluate("document.getElementById('v').paused")
         stopped_at = (page.evaluate("document.getElementById('v').currentTime") or 0) * 1000
-        check("到句首就暂停", paused and abs(stopped_at - first["start_ms"]) <= 600,
-              f"停在 {stopped_at/1000:.1f}s / 句首 {first['start_ms']/1000:.1f}s")
+        check("整句放完才暂停", paused and abs(stopped_at - first["end_ms"]) <= 900,
+              f"停在 {stopped_at/1000:.1f}s / 句尾 {first['end_ms']/1000:.1f}s")
         shell_cls = shadow(page, "r.shadowRoot.getElementById('shell').className") or ""
         check("到学习点自动展开", "closed" not in shell_cls, shell_cls)
         status = shadow(page, "r.shadowRoot.getElementById('status').textContent") or ""
