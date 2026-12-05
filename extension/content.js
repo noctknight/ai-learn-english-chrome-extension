@@ -54,6 +54,7 @@
       :host { all: initial; }
       .shell {
         position: fixed; top: 12px; bottom: 12px; z-index: 2147483600;
+        visibility: hidden;
         box-sizing: border-box; left: auto; right: 12px;
         width: min(608px, calc(100vw - 24px));
         display: flex; flex-direction: column; gap: 12px; padding: 18px 18px 14px;
@@ -62,6 +63,7 @@
         box-shadow: 0 16px 48px rgba(0,0,0,.5); border: 1px solid rgba(255,255,255,.08);
         backdrop-filter: blur(10px); overflow: hidden;
       }
+      .shell.armed { visibility: visible; }
       .shell.closed { display: none; }
       .bubble { all: unset; position: fixed; right: 18px; top: 50%; transform: translateY(-50%);
         z-index: 2147483601;
@@ -185,19 +187,41 @@
 
   const $ = (id) => shadow.getElementById(id);
 
-  // ---------- 位置：占满视频右侧 ----------
+  // ---------- 位置：贴着视频真实画面（去掉黑边），优先占右侧留白 ----------
+  function videoContentRect(v) {
+    const r = v.getBoundingClientRect();
+    const w = v.videoWidth || 0;
+    const h = v.videoHeight || 0;
+    if (!w || !h || !r.width || !r.height) return null;
+    const scale = Math.min(r.width / w, r.height / h);
+    const cw = w * scale;
+    const ch = h * scale;
+    const left = r.left + (r.width - cw) / 2;
+    const top = r.top + (r.height - ch) / 2;
+    return { left, top, right: left + cw, bottom: top + ch, width: cw, height: ch };
+  }
+
   function layout() {
     const vw = window.innerWidth;
     const v = findVideo();
-    let left = Math.round(vw * 0.65);
     $("shell").style.right = "auto";
-    if (v) {
-      const r = v.getBoundingClientRect();
-      const right = Math.min(r.right, vw);
-      if (right >= vw - 80) left = Math.round(vw * 0.65);
-      else if (right > vw * 0.45) left = right + 12;
+    const c = v ? videoContentRect(v) : null;
+    let left = Math.round(vw * 0.65);
+    let width = Math.max(340, Math.min(vw - left - 12, 720));
+
+    if (c) {
+      const gutter = vw - c.right;            // 画面右侧的黑边/页面留白
+      if (gutter >= 360) {
+        // 黑边够宽：面板放进黑边，完全不压画面
+        width = Math.max(340, Math.min(gutter - 24, 720));
+        left = Math.round(c.right + 12);
+      } else {
+        // 画面铺满：贴右占 35%，比原来的 47% 少挡一些
+        width = Math.max(340, Math.min(Math.round(vw * 0.35), 720));
+        left = vw - width - 12;
+      }
     }
-    const width = Math.max(340, Math.min(vw - left - 12, 720));
+
     const maxLeft = Math.max(0, vw - width - 12);
     $("shell").style.width = width + "px";
     $("shell").style.left = Math.min(Math.max(0, left), maxLeft) + "px";
@@ -223,9 +247,7 @@
     $("bubble").classList.toggle("alert", !!state.activeItem);
   }
 
-  $("toggle").addEventListener("click", () => {
-    setCollapsed(!$("shell").classList.contains("closed"));
-  });
+  $("toggle").addEventListener("click", () => setCollapsed(true));
   $("bubble").addEventListener("click", () => setCollapsed(false));
 
   try {
@@ -649,6 +671,7 @@
         state.triggered.add(item.id);
         state.activeItem = item;
         v.pause();
+        if ($("shell").classList.contains("closed")) setCollapsed(false, false);
         showCard(item);
         runCycle(item);
         return;
@@ -708,7 +731,23 @@
     }
   }
 
-  layout();
+  // 先不显示，等视频真正出画面（拿到画面大小）再一步到位展示
+  function armWhenReady() {
+    const startedAt = Date.now();
+    const iv = setInterval(() => {
+      const v = findVideo();
+      const r = v ? v.getBoundingClientRect() : null;
+      // videoWidth 覆盖正常视频；纯音频/特殊播放器用 readyState 兜底
+      const ready = !!(v && r && r.width > 200 &&
+        (v.videoWidth > 0 || v.readyState >= 2) && (!v.paused || v.currentTime > 0));
+      if (ready || Date.now() - startedAt > 8000) {
+        clearInterval(iv);
+        layout();
+        $("shell").classList.add("armed");
+      }
+    }, 200);
+  }
+  armWhenReady();
 
   const waitVideo = setInterval(() => {
     if (findVideo()) {

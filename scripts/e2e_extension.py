@@ -124,28 +124,30 @@ def main() -> int:
         page = ctx.new_page()
         page.route("https://www.iqiyi.com/**", handler)
         page.goto("https://www.iqiyi.com/v_test.html")
-        first_x = None
-        for _ in range(60):
-            page.wait_for_timeout(50)
-            x = shadow(page, "r.shadowRoot.getElementById('shell').getBoundingClientRect().x")
-            if x:
-                first_x = x
-                break
-        check("首帧就落在右侧", first_x is not None and first_x > 300, f"x={first_x}")
+        page.wait_for_timeout(800)
+        vis = shadow(page, "getComputedStyle(r.shadowRoot.getElementById('shell')).visibility")
+        check("视频出画面前不显示控制台", vis == "hidden", f"visibility={vis}")
         page.wait_for_timeout(5000)
 
         title = shadow(page, "r.shadowRoot.getElementById('title').textContent") or ""
-        sub = shadow(page, "r.shadowRoot.getElementById('sub').innerText") or ""
+        sub = shadow(page, "r.shadowRoot.getElementById('sub').textContent") or ""
         check("读取画像并创建会话", plan["title"] in title and f"{len(items)}" in title,
               f"{title} | {sub.replace(chr(10), ' ')}")
 
-        box = shadow(page, "JSON.stringify(r.shadowRoot.getElementById('shell').getBoundingClientRect())")
-        rect = json.loads(box) if box else {}
-        check("面板占满右侧区域", rect.get("width", 0) >= 340 and rect.get("x", 0) > 300,
-              f"x={round(rect.get('x', 0))} w={round(rect.get('width', 0))}")
-
         next_items = shadow(page, "r.shadowRoot.querySelectorAll('#next li').length") or 0
         check("显示下一步计划", next_items > 0, f"{next_items} 条")
+
+        # 先短播一下（30s 处无学习点），验证“出画面后才展示、且一步到位”
+        page.evaluate("const v=document.getElementById('v'); v.currentTime=30; v.play();")
+        page.wait_for_timeout(1200)
+        page.evaluate("document.getElementById('v').pause()")
+        page.wait_for_timeout(400)
+        vis = shadow(page, "getComputedStyle(r.shadowRoot.getElementById('shell')).visibility")
+        box = shadow(page, "JSON.stringify(r.shadowRoot.getElementById('shell').getBoundingClientRect())")
+        rect = json.loads(box) if box else {}
+        check("视频开始播放后才展示控制台", vis == "visible", f"visibility={vis}")
+        check("面板占满右侧区域", rect.get("width", 0) >= 340 and rect.get("x", 0) > 300,
+              f"x={round(rect.get('x', 0))} w={round(rect.get('width', 0))}")
 
         js = "e => document.getElementById('ai-english-coach-root').shadowRoot"
         page.evaluate(js + ".getElementById('toggle').click()")
@@ -160,6 +162,8 @@ def main() -> int:
         shell_cls = shadow(page, "r.shadowRoot.getElementById('shell').className") or ""
         check("点悬浮球能展开", "closed" not in shell_cls, shell_cls)
 
+        page.evaluate(js + ".getElementById('toggle').click()")
+        page.wait_for_timeout(300)
         page.evaluate("const v=document.getElementById('v');"
                       f"v.currentTime={seek_to}; v.play();")
         card = ""
@@ -173,6 +177,8 @@ def main() -> int:
         stopped_at = (page.evaluate("document.getElementById('v').currentTime") or 0) * 1000
         check("台词播完才暂停", paused and stopped_at >= first["end_ms"] - 300,
               f"停在 {stopped_at/1000:.1f}s / 句尾 {first['end_ms']/1000:.1f}s")
+        shell_cls = shadow(page, "r.shadowRoot.getElementById('shell').className") or ""
+        check("到学习点自动展开", "closed" not in shell_cls, shell_cls)
         status = shadow(page, "r.shadowRoot.getElementById('status').textContent") or ""
         check("展示目标英文", en.strip() == first["english"].strip(), en[:60])
         check("自动进入语音流程", ("听" in status or "跟读" in status), status)
