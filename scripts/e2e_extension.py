@@ -124,6 +124,14 @@ def main() -> int:
         page = ctx.new_page()
         page.route("https://www.iqiyi.com/**", handler)
         page.goto("https://www.iqiyi.com/v_test.html")
+        first_x = None
+        for _ in range(60):
+            page.wait_for_timeout(50)
+            x = shadow(page, "r.shadowRoot.getElementById('shell').getBoundingClientRect().x")
+            if x:
+                first_x = x
+                break
+        check("首帧就落在右侧", first_x is not None and first_x > 300, f"x={first_x}")
         page.wait_for_timeout(5000)
 
         title = shadow(page, "r.shadowRoot.getElementById('title').textContent") or ""

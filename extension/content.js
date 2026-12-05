@@ -54,7 +54,8 @@
       :host { all: initial; }
       .shell {
         position: fixed; top: 12px; bottom: 12px; z-index: 2147483600;
-        box-sizing: border-box; left: auto; right: auto;
+        box-sizing: border-box; left: auto; right: 12px;
+        width: min(608px, calc(100vw - 24px));
         display: flex; flex-direction: column; gap: 12px; padding: 18px 18px 14px;
         background: rgba(9, 13, 24, .95); color: #fff; border-radius: 18px;
         font: 14px/1.6 -apple-system, "PingFang SC", sans-serif;
@@ -188,7 +189,8 @@
   function layout() {
     const vw = window.innerWidth;
     const v = findVideo();
-    let left = vw - 400;
+    let left = Math.round(vw * 0.65);
+    $("shell").style.right = "auto";
     if (v) {
       const r = v.getBoundingClientRect();
       const right = Math.min(r.right, vw);
@@ -705,6 +707,8 @@
       $("todayStat").textContent = `今日 ${t.data.count} 句 · 均分 ${t.data.avg_score}`;
     }
   }
+
+  layout();
 
   const waitVideo = setInterval(() => {
     if (findVideo()) {
