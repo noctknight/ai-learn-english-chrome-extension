@@ -170,6 +170,15 @@ def main() -> int:
         shell_cls = shadow(page, "r.shadowRoot.getElementById('shell').className") or ""
         check("点悬浮球能展开", "closed" not in shell_cls, shell_cls)
 
+        # 字幕偏移控件：点一次延后 0.5s，值要跟着变
+        off_before = shadow(page, "r.shadowRoot.getElementById('offVal').textContent") or ""
+        page.evaluate(js + ".getElementById('offFwd').click()")
+        page.wait_for_timeout(300)
+        off_after = shadow(page, "r.shadowRoot.getElementById('offVal').textContent") or ""
+        check("字幕偏移可调", off_before != off_after and off_after.strip().endswith("s"),
+              f"{off_before} -> {off_after}")
+        page.evaluate(js + ".getElementById('offBack').click()")   # 归零，别影响后面断言
+
         page.evaluate(js + ".getElementById('toggle').click()")
         page.wait_for_timeout(300)
         page.evaluate("const v=document.getElementById('v');"

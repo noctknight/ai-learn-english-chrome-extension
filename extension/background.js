@@ -6,9 +6,19 @@ async function getApiBase() {
   return (apiBase || DEFAULT_API).replace(/\/$/, "");
 }
 
-async function apiFetch(path, options = {}) {
+async function apiFetch(path, options = {}, retries = 1) {
   const base = await getApiBase();
-  const resp = await fetch(base + path, options);
+  let resp;
+  try {
+    resp = await fetch(base + path, options);
+  } catch (err) {
+    // MV3 的 service worker 会被回收，第一次 fetch 偶尔直接 Failed to fetch，重试一次
+    if (retries > 0 && /Failed to fetch|NetworkError|ERR_/i.test(String(err))) {
+      await new Promise((r) => setTimeout(r, 500));
+      return apiFetch(path, options, retries - 1);
+    }
+    throw new Error("连不上本地服务 127.0.0.1:8000（" + String(err.message || err) + "）");
+  }
   const text = await resp.text();
   let data;
   try { data = JSON.parse(text); } catch { data = { raw: text }; }

@@ -10,6 +10,8 @@
     plan: null,
     profile: null,
     sessionId: null,
+    planId: null,
+    offsetMs: 0,
     items: [],
     activeItem: null,
     triggered: new Set(),
@@ -25,27 +27,72 @@
   const send = (msg) => new Promise((resolve) => chrome.runtime.sendMessage(msg, resolve));
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-  const SITE_TITLES = /^(爱奇艺|iQIYI|奇艺|首页|搜索|搜索结果|电视剧|电影|综艺|动漫|少儿|会员|登录|注册)$/i;
-  const titleCase = (t) => (t || "").replace(/在线观看|高清|完整版|免费|正片|国语版|中文版/g, "").trim();
+  const SITE_ONLY = /^(爱奇艺|iQIYI|奇艺|腾讯视频|优酷|芒果TV|首页|搜索|搜索结果|电视剧|电影|综艺|动漫|少儿|会员|登录|注册|播放|全屏)$/i;
 
-  // 片名识别：og:title > document.title > h1，过滤站点名（爱奇艺页面常有 h1=爱奇艺）
+  // 片名清洗：去书名号、去站点后缀、去营销词，但别把 "Spider-Man" 这种连字符切断
+  function titleCase(raw) {
+    let t = String(raw || "").replace(/[\u200b\u00a0]/g, " ").trim();
+    t = t.replace(/\s*[-–—|｜]\s*(爱奇艺|iQIYI|奇艺|腾讯视频|优酷|芒果TV).*$/gi, "");
+    t = t.replace(/\s+[-–—|｜]\s+.*$/, "");
+    t = t.replace(/[（(](电影|电视剧|综艺|动漫|少儿|纪录)[)）]/g, "");
+    t = t.replace(/《|》|「|」|【|】|“|”|"/g, "");
+    t = t.replace(/在线观看|海量|视频|影视|高清|超清|完整版|免费|正片|国语版|中文版|全集|片花|预告|抢先版|蓝光|1080P|4K|VIP/gi, "");
+    t = t.replace(/第\s*\d+\s*[集期]/g, "");
+    t = t.replace(/^[\s:：·\-–—|]+|[\s:：·\-–—|]+$/g, "");
+    return t.trim();
+  }
+
+  function cleanCandidate(raw) {
+    let t = titleCase(raw);
+    if (!t) return "";
+    t = t.replace(/爱奇艺|iQIYI|腾讯视频|优酷|芒果TV/gi, "");
+    t = t.replace(/^[\s:：·\-–—|]+|[\s:：·\-–—|]+$/g, "").trim();
+    if (!t || SITE_ONLY.test(t)) return "";
+    if (t.length < 2 || t.length > 40) return "";
+    if (/^\d+$/.test(t)) return "";
+    if (!/[\u4e00-\u9fa5A-Za-z]/.test(t)) return "";
+    return t;
+  }
+
+  // 多来源候选：结构化数据 > og > 标题 > 页面标题栏。
+  // 爱奇艺这类页面 og:title / title / h1 经常就是站点名，所以候选要清洗后再逐个试。
+  function titleCandidates() {
+    const out = [];
+    const push = (v) => {
+      const c = cleanCandidate(v);
+      if (c && !out.includes(c)) out.push(c);
+    };
+
+    document.querySelectorAll('script[type="application/ld+json"]').forEach((el) => {
+      try {
+        const data = JSON.parse(el.textContent || "{}");
+        (Array.isArray(data) ? data : [data]).forEach((o) => {
+          if (!o || typeof o !== "object") return;
+          push(o.name || o.title || (o.itemOffered && o.itemOffered.name) || "");
+        });
+      } catch (e) { /* ignore */ }
+    });
+
+    ["og:title", "twitter:title"].forEach((prop) => {
+      const m = document.querySelector(`meta[property="${prop}"],meta[name="${prop}"]`);
+      if (m && m.content) push(m.content);
+    });
+
+    push(document.title);
+    document.querySelectorAll("h1,h2").forEach((h) => push(h.innerText));
+
+    // 播放器标题栏：类名里带 title 且文字短、子节点少
+    document.querySelectorAll('[class*="title"],[class*="Title"],[class*="name"]').forEach((el) => {
+      if (el.children.length > 2) return;
+      const t = (el.innerText || "").trim();
+      if (t && t.length <= 40) push(t);
+    });
+
+    return out.slice(0, 6);
+  }
+
   function guessTitle() {
-    const og = document.querySelector('meta[property="og:title"]');
-    const ogt = og && og.content ? titleCase(og.content.replace(/[-_|].*$/, "")) : "";
-    if (ogt && !SITE_TITLES.test(ogt)) return ogt;
-
-    const docTitle = titleCase((document.title || "").split(/[-_|]/)[0]);
-    if (docTitle && !SITE_TITLES.test(docTitle)) return docTitle;
-
-    const h1s = Array.from(document.querySelectorAll("h1"))
-      .map((h) => titleCase(h.innerText))
-      .filter(Boolean);
-    const h1 = h1s
-      .filter((t) => !SITE_TITLES.test(t) && t.length <= 40)
-      .sort((a, b) => b.length - a.length)[0];
-    if (h1) return h1;
-
-    return ogt || docTitle || h1s[0] || "";
+    return titleCandidates()[0] || "";
   }
 
   // 页面上可能同时存在多个 video（广告层、预加载层），选真正在放的那个
@@ -138,6 +185,11 @@
       @keyframes pulse { 0%,100% { opacity: .35; transform: scale(.8); } 50% { opacity: 1; transform: scale(1); } }
       .status.idle { color: #7f93b3; }
       .status.idle::before { display: none; }
+      .calib { margin-top: 10px; display: flex; align-items: center; gap: 8px; font-size: 12px; color: #8fa4c4; }
+      .calib button { all: unset; cursor: pointer; padding: 4px 9px; border-radius: 7px;
+        background: #1b2740; color: #9ecbff; font-size: 11.5px; }
+      .calib button:hover { background: #24324f; }
+      .calib b { font-variant-numeric: tabular-nums; color: #ffd666; min-width: 42px; text-align: center; }
       .actions { margin-top: 12px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
       .actions button { border: none; border-radius: 11px; padding: 11px 18px; font-size: 14px;
         cursor: pointer; font-family: inherit; font-weight: 600; }
@@ -203,6 +255,12 @@
             <div class="dims" id="dims"></div>
             <div class="corrections" id="corrections"></div>
             <div class="feedback" id="feedback"></div>
+          </div>
+          <div class="calib">
+            <span>字幕和画面差？</span>
+            <button id="offBack">提前 0.5s</button>
+            <b id="offVal">0.0s</b>
+            <button id="offFwd">延后 0.5s</button>
           </div>
           <div class="actions">
             <button class="primary" id="record" disabled>重读一遍</button>
@@ -680,7 +738,7 @@
         try {
           rec = await recordWithVAD();
         } catch (err) {
-          setStatus("麦克风不可用，点“重读一遍”手动重试", true);
+          failStop("麦克风不可用，点“重读一遍”手动重试");
           return false;
         }
         if (!alive()) return false;
@@ -706,8 +764,9 @@
         });
         if (!alive()) return false;
         if (!resp || !resp.ok) {
-          setStatus("单词评分失败：" + (resp?.error || "未知错误"), true);
-          return false;
+          // 单词判分失败不该卡住整节课：提示一下，跳过这个词继续
+          setStatus("单词评分失败（" + String(resp?.error || "本地服务无响应").slice(0, 40) + "），先跳过", true);
+          break;
         }
         const d = resp.data;
         if (d.invalid) {
@@ -780,8 +839,7 @@
       try {
         rec = await recordWithVAD();
       } catch (err) {
-        setStatus("麦克风不可用，点“重读一遍”手动重试", true);
-        $("record").disabled = false;
+        failStop("麦克风不可用，点“重读一遍”手动重试");
         return;
       }
       if (!alive()) return;
@@ -806,8 +864,7 @@
       });
       if (!alive()) return;
       if (!resp || !resp.ok) {
-        setStatus("评分失败：" + (resp?.error || "未知错误"), true);
-        $("record").disabled = false;
+        failStop("评分失败：" + (resp?.error || "未知错误") + "，点重读再试");
         return;
       }
 
@@ -839,8 +896,7 @@
       return;
     }
     // 全是杂音/没念完：不记录任何学习结果，只提示重录
-    setStatus("没听清，点“重读一遍”再来", true);
-    $("record").disabled = false;
+    failStop("没听清，点“重读一遍”再来");
   }
 
   function showResult(d, item) {
@@ -908,6 +964,7 @@
         setStatus("再读一遍会更好", true);
         sayZh("让我们再试一次。");
       }
+      state.running = false;
       $("record").disabled = false;
       $("record").textContent = "再读一遍";
     }
@@ -918,6 +975,31 @@
     return `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")} ` +
       d.toTimeString().slice(0, 5);
   }
+
+  // 出错时统一恢复按钮，否则 state.running 卡住会让“重读一遍”点了没反应
+  const failStop = (msg) => {
+    if (msg) setStatus(msg, true);
+    state.running = false;
+    $("record").disabled = false;
+    $("record").textContent = "重读一遍";
+  };
+
+  const setOffset = (delta) => {
+    state.offsetMs = Math.max(-5000, Math.min(5000, (state.offsetMs || 0) + delta));
+    $("offVal").textContent = (state.offsetMs > 0 ? "+" : "") + (state.offsetMs / 1000).toFixed(1) + "s";
+    setStatus(
+      state.offsetMs === 0
+        ? "字幕偏移已归零"
+        : `学习点按字幕${state.offsetMs > 0 ? "延后" : "提前"} ${Math.abs(state.offsetMs / 1000).toFixed(1)}s 触发`,
+      true
+    );
+    if (state.planId) {
+      try { chrome.storage.local.set({ [`offset:${state.planId}`]: state.offsetMs }); } catch (e) { /* ignore */ }
+    }
+  };
+
+  $("offBack").addEventListener("click", () => setOffset(-500));
+  $("offFwd").addEventListener("click", () => setOffset(500));
 
   $("record").addEventListener("click", async () => {
     if (!state.activeItem || state.running) return;
@@ -967,9 +1049,10 @@
     // 每秒刷新一次“下一句还有多久”，同时把状态挂到 DOM 上方便排查
     if (!state.lastHint || Date.now() - state.lastHint > 1000) {
       state.lastHint = Date.now();
+      const off = state.offsetMs || 0;
       const next = state.items.find((i) => !i.done && !state.triggered.has(i.id));
       $("idle").textContent = next
-        ? `下一句 ${fmt(next.start_ms)} · 还剩 ${Math.max(0, Math.round(((next.end_ms || next.start_ms) - t) / 1000))} 秒`
+        ? `下一句 ${fmt(next.start_ms)} · 还剩 ${Math.max(0, Math.round(((next.end_ms || next.start_ms) + off - t) / 1000))} 秒`
         : "这部片的句子都学过了";
       host.dataset.debug = JSON.stringify({
         t: Math.round(t / 1000), prev: Math.round(prev / 1000), jumped,
@@ -983,8 +1066,10 @@
     let lateEnd = 0;
     for (const item of state.items) {
       if (item.done || state.triggered.has(item.id)) continue;
-      // 音画同步：等这句原声台词播完再暂停，避免在句首就打断
-      const end = item.end_ms && item.end_ms > item.start_ms ? item.end_ms : item.start_ms + 1200;
+      // 音画同步：等这句原声台词播完再暂停，避免在句首就打断。
+      // state.offsetMs 是这部片的字幕偏移（字幕比画面慢就往后挪）
+      const end = (item.end_ms && item.end_ms > item.start_ms ? item.end_ms : item.start_ms + 1200) +
+        (state.offsetMs || 0);
       const crossed = !jumped && prev < end && t >= end && t - end <= 5000;
       const inside = !jumped && t >= end && t <= end + 1500;
       if (crossed || inside) {
@@ -1007,65 +1092,85 @@
   // ---------- 初始化 ----------
   async function init(overrideTitle) {
     layout();
-    const title = (overrideTitle && String(overrideTitle).trim()) || guessTitle();
+    const override = (overrideTitle && String(overrideTitle).trim()) || "";
+    const candidates = override ? [override] : titleCandidates();
+    let title = candidates[0] || "";
+    host.dataset.titles = JSON.stringify(candidates);   // 排查用：看实际识别到哪些候选
     $("sub").textContent = "正在读取你的学习记录…";
     const slowHint = setTimeout(() => {
       $("sub").textContent = "还在匹配计划，新片要现场生成，最多约 1 分钟…";
     }, 6000);
 
     let planId = null;
-    const next = await send({ type: "NEXT_PLAN", title });
-    if (next && next.ok && next.data && next.data.plan_id) {
-      planId = next.data.plan_id;
-      state.plan = { title: next.data.title };
-      state.profile = next.data.profile;
-      state.note = next.data.note || "";
-      $("sub").innerHTML =
-        `<span class="chip">${state.profile.level_label}</span>` +
-        `目标 ${state.profile.target_words[0]}-${state.profile.target_words[1]} 词 · ` +
-        `均分 ${state.profile.avg_score}`;
-    } else if (!next || !next.ok) {
-      // 请求本身失败：区分“后端没跑”和“接口/模型报错”，别再一律说连不上
-      const why = String(next?.error || "");
-      const offline = /Failed to fetch|NetworkError|ECONNREFUSED|ERR_|fetch failed/i.test(why);
-      $("title").textContent = title || "跟读教练";
-      const notFound = /404|还没有学习计划/i.test(why);
-      $("sub").textContent = offline
-        ? "连不上本地服务 127.0.0.1:8000"
-        : notFound
-          ? `没匹配到「${title || "这部片"}」的学习计划`
-          : "计划接口报错：" + why.slice(0, 80);
+    let lastErr = "";
+    let exhausted = "";
+
+    // 候选片名逐个试：og/标题常常是「爱奇艺」，清洗后还有几个候选，别被第一个卡死
+    for (const cand of candidates) {
+      const next = await send({ type: "NEXT_PLAN", title: cand });
+      if (!next || !next.ok) {
+        const why = String(next?.error || "请求失败");
+        if (/Failed to fetch|NetworkError|ECONNREFUSED|ERR_|fetch failed/i.test(why)) {
+          lastErr = why;
+          break;                        // 后端不可用，换片名也没意义
+        }
+        lastErr = lastErr || why;
+        continue;                       // 404：这个候选没计划，换下一个
+      }
+      if (next.data && next.data.plan_id) {
+        planId = next.data.plan_id;
+        title = cand;
+        state.plan = { title: next.data.title };
+        state.profile = next.data.profile;
+        state.note = next.data.note || "";
+        $("sub").innerHTML =
+          `<span class="chip">${state.profile.level_label}</span>` +
+          `目标 ${state.profile.target_words[0]}-${state.profile.target_words[1]} 词 · ` +
+          `均分 ${state.profile.avg_score}`;
+        break;
+      }
+      if (next.data && next.data.mode === "exhausted") {
+        exhausted = cand;
+        break;
+      }
+    }
+
+    if (exhausted) {
       clearTimeout(slowHint);
-      if (notFound) {
+      $("title").textContent = exhausted;
+      $("sub").textContent = "这部片的学习计划已经全部学完";
+      $("idle").textContent = "换一部片，或重新生成一份新计划";
+      return;
+    }
+
+    if (!planId && !lastErr) {
+      // 再查一次已有计划（有些片有历史计划但不在“下一个”里）
+      for (const cand of candidates) {
+        const m = await send({ type: "MATCH_PLAN", title: cand });
+        if (m && m.ok && m.data && m.data.matched) {
+          planId = m.data.plan_id;
+          title = cand;
+          state.plan = { title: m.data.title };
+          break;
+        }
+      }
+    }
+
+    if (!planId) {
+      clearTimeout(slowHint);
+      const offline = /Failed to fetch|NetworkError|ECONNREFUSED|ERR_|fetch failed/i.test(lastErr);
+      $("title").textContent = title || "跟读教练";
+      if (offline) {
+        $("sub").textContent = "连不上本地服务 127.0.0.1:8000";
+        $("idle").textContent = "先启动后端：cd ~/git/ai-learning-api && ./scripts/dev.sh";
+      } else {
+        $("sub").textContent = title ? `没匹配到「${title}」的学习计划` : "没识别出片名";
         $("idle").innerHTML =
           `识别到的片名是「${escapeHtml(title || "空")}」，可以改成正确片名重试：` +
           `<div class="fixRow"><input id="titleFix" placeholder="例如 疯狂动物城" value="">` +
           `<button class="primary" data-retry="1">重新匹配</button></div>`;
-      } else {
-        $("idle").textContent = offline
-          ? "先启动后端：cd ~/git/ai-learning-api && ./scripts/dev.sh"
-          : "多半是生成计划时模型请求超时或失败，等一会儿重试一次";
       }
       return;
-    } else if (next.data.mode === "exhausted") {
-      $("title").textContent = title || "跟读教练";
-      $("sub").textContent = "这部片的学习计划已经全部学完";
-      clearTimeout(slowHint);
-      $("idle").textContent = "换一部片，或重新生成一份新计划";
-      return;
-    } else {
-      const m = await send({ type: "MATCH_PLAN", title });
-      if (!m || !m.ok || !m.data.matched) {
-        $("title").textContent = title || "跟读教练";
-        $("sub").textContent = m && m.ok
-          ? "这部片还没有学习计划"
-          : "计划查询失败：" + String(m?.error || "").slice(0, 60);
-        clearTimeout(slowHint);
-        $("idle").textContent = "先在本地生成这部片的学习计划，再回来播放";
-        return;
-      }
-      planId = m.data.plan_id;
-      state.plan = { title: m.data.title };
     }
 
     clearTimeout(slowHint);
@@ -1080,6 +1185,17 @@
     if (!state.plan) state.plan = { title: s.data.title };
     renderHeader();
     renderNext();
+
+    // 每部片单独记住字幕偏移，下次进来直接用
+    state.planId = planId;
+    try {
+      const key = `offset:${planId}`;
+      const stored = await chrome.storage.local.get(key);
+      state.offsetMs = Number(stored[key] || 0) || 0;
+    } catch (e) {
+      state.offsetMs = 0;
+    }
+    $("offVal").textContent = (state.offsetMs / 1000).toFixed(1) + "s";
 
     const h = await send({ type: "HISTORY", limit: 20 });
     if (h && h.ok) state.history = h.data || [];
