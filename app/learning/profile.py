@@ -5,9 +5,16 @@ from datetime import timezone
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from ..models import PlanItem, StudyEvent, StudySession
+from ..models import LearningPlan, PlanItem, StudyEvent, StudySession, User
 
-# 水平 -> (最小词数, 最大词数, 建议间隔分钟)
+LEVEL_LABELS = {
+    "starter": "入门",
+    "beginner": "初级",
+    "elementary": "进阶",
+    "intermediate": "熟练",
+}
+
+# 水平 -> (最小词数, 最大词数, 建议间隔分钟, 说明)
 LEVELS: dict[str, tuple[int, int, float, str]] = {
     "starter": (3, 8, 3.0, "刚开始，先用最短的句子建立开口习惯"),
     "beginner": (4, 9, 2.5, "能跟读短句，重点练完整句子和常用表达"),
@@ -38,23 +45,19 @@ class LearnerProfile:
 
 
 def _level_label(level: str) -> str:
-    return {
-        "starter": "入门",
-        "beginner": "初级",
-        "elementary": "进阶",
-        "intermediate": "熟练",
-    }[level]
+    return LEVEL_LABELS.get(level, "初级")
 
 
-def build_profile(db: Session) -> LearnerProfile:
-    """读取历史事件，估算水平并给出下一轮计划的选句参数。"""
-    events = (
+def build_profile(db: Session, user: User | None = None) -> LearnerProfile:
+    """读取某个学习者（不传就是全部）的历史事件，估算水平并给出下一轮计划的选句参数。"""
+    q = (
         db.query(StudyEvent)
+        .join(StudySession, StudySession.id == StudyEvent.session_id)
         .filter(StudyEvent.action.notin_(["invalid", "incomplete"]))
-        .order_by(StudyEvent.id.desc())
-        .limit(300)
-        .all()
     )
+    if user is not None:
+        q = q.filter(StudySession.user_id == user.id)
+    events = q.order_by(StudyEvent.id.desc()).limit(300).all()
     attempts = len(events)
     passed = sum(1 for e in events if e.passed)
     scores = [e.score for e in events if e.score is not None]
@@ -65,13 +68,17 @@ def build_profile(db: Session) -> LearnerProfile:
     study = [e.study_ms for e in events if e.study_ms]
     avg_study_ms = int(sum(study) / len(study)) if study else 0
 
-    done_items = db.query(func.count(PlanItem.id)).filter(PlanItem.done.is_(True)).scalar() or 0
-    review_items = (
+    done_q = db.query(func.count(PlanItem.id)).join(LearningPlan, LearningPlan.id == PlanItem.plan_id)
+    review_q = (
         db.query(func.count(PlanItem.id))
+        .join(LearningPlan, LearningPlan.id == PlanItem.plan_id)
         .filter(PlanItem.attempts > 0, PlanItem.done.is_(False), PlanItem.best_score < 60)
-        .scalar()
-        or 0
     )
+    if user is not None:
+        done_q = done_q.filter(LearningPlan.user_id == user.id)
+        review_q = review_q.filter(LearningPlan.user_id == user.id)
+    done_items = done_q.filter(PlanItem.done.is_(True)).scalar() or 0
+    review_items = review_q.scalar() or 0
 
     pass_rate = round(passed / attempts, 2) if attempts else 0.0
 
@@ -95,9 +102,17 @@ def build_profile(db: Session) -> LearnerProfile:
         idx -= 1
     level = order[idx]
 
+    # 历史太少时，用档案里自评的水平起步；学几句之后自动改按实际表现校准
+    seeded = bool(user is not None and user.english_level in LEVELS)
+    if seeded and attempts < 5:
+        level = user.english_level
+
     lo, hi, interval, comment = LEVELS[level]
     if attempts == 0:
-        comment = "还没有跟读记录，先从 3-8 词的最短句开始，建立开口习惯。"
+        comment = (
+            f"档案里选了「{_level_label(level)}」，先按 {lo}-{hi} 词起步，学几句后按实际表现自动校准。"
+            if seeded else "还没有跟读记录，先从 3-8 词的最短句开始，建立开口习惯。"
+        )
 
     return LearnerProfile(
         attempts=attempts,
@@ -117,16 +132,15 @@ def build_profile(db: Session) -> LearnerProfile:
     )
 
 
-def today_stats(db: Session) -> dict:
+def today_stats(db: Session, user: User | None = None) -> dict:
     """今天的跟读句数与平均分，用于面板顶部。"""
     from datetime import date, datetime, time
 
     start = datetime.combine(date.today(), time.min)
-    rows = (
-        db.query(StudyEvent)
-        .filter(StudyEvent.created_at >= start)
-        .all()
-    )
+    q = db.query(StudyEvent).join(StudySession, StudySession.id == StudyEvent.session_id)
+    if user is not None:
+        q = q.filter(StudySession.user_id == user.id)
+    rows = q.filter(StudyEvent.created_at >= start).all()
     scores = [r.score for r in rows if r.score is not None]
     return {
         "count": len(rows),
@@ -135,7 +149,8 @@ def today_stats(db: Session) -> dict:
     }
 
 
-def recent_history(db: Session, plan_id: int | None = None, limit: int = 20) -> list[dict]:
+def recent_history(db: Session, plan_id: int | None = None, limit: int = 20,
+                   user: User | None = None) -> list[dict]:
     """最近的学习交互，供插件面板展示。"""
     q = (
         db.query(StudyEvent, PlanItem)
@@ -144,6 +159,8 @@ def recent_history(db: Session, plan_id: int | None = None, limit: int = 20) -> 
     )
     if plan_id:
         q = q.filter(StudySession.plan_id == plan_id)
+    if user is not None:
+        q = q.filter(StudySession.user_id == user.id)
     rows = q.order_by(StudyEvent.id.desc()).limit(min(limit, 50)).all()
 
     return [

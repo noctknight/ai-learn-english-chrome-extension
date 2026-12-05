@@ -18,9 +18,29 @@
 | 字幕侦察 Agent | `app/subtitles/scout.py` | 主字幕源没有中英对照时，去公开字幕站找候选直链 |
 | 音频评分 | `app/llm.py` + `app/learning/validity.py` | 转写、完整性与有效性判断、分项打分 |
 | 本地 worker | `app/worker/local_worker.py` | 学习事件异步落盘 `data/events/*.jsonl` |
+| 学习者档案 | `app/routers/profiles.py` + `app/deps.py` | `users` 行即档案（昵称 / 年龄 / 水平），`X-Profile-Id` 决定看哪一份数据 |
 | 存储 | `data/vocab.db` | SQLite，见 [data-model.md](data-model.md) |
 
-## 三条主要数据流
+## 四条主要数据流
+
+### 0. 学习者档案与隔离（每条请求都会走）
+
+```
+插件 background.js
+  └─ apiFetch(path)
+       ├─ chrome.storage.local.profileId -> X-Profile-Id 请求头
+       └─ fetch(base + path)
+            └─ 后端 deps.current_profile()
+                 ├─ 没有头        -> None   → 只看 user_id IS NULL（CLI / 老插件）
+                 └─ 有头 fetch User -> 用它过滤 plans / sessions / events / memories
+```
+
+- **档案即 `users` 行**：`name` + `age` + `english_level`（`starter/beginner/elementary/intermediate`，默认 `beginner`）。
+- **第一份档案认领孤儿数据**：库里还没有档案时，`POST /profiles` 把 `user_id IS NULL` 的计划与会话挂到新档案，老用户升级不掉进度。
+- **属主校验**：`POST /plans/{id}/start` 带档案头且 `plan.user_id != profile.id` → 404「这个计划属于另一个学习者」，避免两个孩子在同一个页面互相串课。
+- **会话继承属主**：新建或用 `plan_item_id` 补建 `StudySession` 时，`user_id` 取 `plan.user_id`，跟读记录天然按档案分开。
+- **档案影响排课**：`_student_hint()` 把昵称 / 年龄 / 自评水平 / 目标句长 `[word_lo, word_hi]` 拼进 ReAct 的 system prompt；`build_profile()` 在前 5 次跟读内按自评水平起步，之后按实际表现校准。
+
 
 ### 1. 生成计划（离线，一次）
 

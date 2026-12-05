@@ -12,6 +12,31 @@
 
 ---
 
+## M0 · 多学习者档案（已交付）
+
+一台机器上多个小朋友各用各的档案：昵称、年龄、英语水平自评互相独立，学习计划、跟读记录、MA 会话按档案隔离。
+
+### 已交付
+
+- **档案即 `users` 行**：新增 `age`、`english_level`（`starter / beginner / elementary / intermediate`，默认 `beginner`），`ensure_sqlite_columns()` 做轻量迁移。
+- **`/profiles` CRUD**：`GET/POST /profiles`、`GET/PATCH/DELETE /profiles/{id}`、`GET /profiles/{id}/progress`；**第一个档案自动认领** `user_id IS NULL` 的历史计划与会话，老用户升级后不会「计划全丢」。
+- **请求级隔离**：插件每个请求带 `X-Profile-Id`；不带该头只看到 `user_id IS NULL` 的数据（CLI 与旧脚本继续可用），带了非法 id 返回 404「档案不存在」。
+- **按档案过滤**：`/plans/generate|list|match|next`、`/plans/{id}/start`（属主校验）、`StudySession.user_id`（继承计划属主）、`/learning/profile|today|history|memories` 全部按档案走。
+- **排课参考档案**：`_student_hint()` 把昵称 / 年龄 / 自评水平 / 目标句长写进 ReAct 的 system prompt；`build_profile` 在前 5 次跟读内按自评水平起步（初级 4–9 词、中级 7–14 词），之后按实际表现校准。
+- **插件侧**：首次使用、没有任何档案时弹全屏设置卡片强制建档；有档案但没选人时问「今天是谁来学？」；头部昵称按钮进设置页（`options.html`）管理多档案。
+- **测试**：`tests/test_profiles.py`（CRUD、计划隔离 + 开课 404、首档案认领孤儿计划）；e2e 覆盖「卡片弹出 → 建档 → 收起 → 面板显示昵称」三段。
+
+### 后续
+
+- [ ] 切换档案不重载页面：切完直接换 `/plans/next` 的进度（现在要等一次请求）
+- [ ] 家长视角：`/profiles/{id}/progress` 接进周报，按档案导出
+- [ ] 头像 / 主题色：三四个孩子同屏时更好认
+- [ ] 水平自评可回头改：学满 20 句后按均分提示「可以升到中级」
+- [ ] 删除档案目前级联删计划，后续给「只删档案、保留计划」的选项
+- [ ] 同一台机器用多个 Chrome 用户目录同时学（现在靠一个 `profileId`，同时开会互相顶）
+
+---
+
 ## M1 · 多站点支持（P1）
 
 现在 `extension/manifest.json` 只声明 `*://*.iqiyi.com/*`，`content.js` 里也硬编码了爱奇艺的标题结构。要支持更多站点，核心不是「再写一个 content script」，而是把**播放器差异**收口。
@@ -126,7 +151,7 @@ CREATE TABLE sentence_reviews (
 ### 体验
 
 - [ ] 家长报告：周报（学了几句、均分、最常错的词），导出 Markdown / CSV
-- [ ] 多孩子档案：`users` 表已支持，插件加选择器
+- [x] 多孩子档案：已交付，见 [M0](#m0--多学习者档案已交付)
 - [ ] 离线模式：预生成 `sentence_briefs` + 预合成中文语音文件，断网也能跟读（评分仍需要网）
 - [ ] 全屏播放时面板改为浮层，不挤压画面
 - [ ] 倍速播放（1.25x / 1.5x）下暂停点与回放点的容差验证

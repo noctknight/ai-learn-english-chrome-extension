@@ -8,9 +8,11 @@ from sqlalchemy.orm import Session
 
 from .. import llm
 from ..agent.react import run_plan_agent
+from ..deps import current_profile
 from ..learning.levels import get_brief
+from ..learning.profile import LEVELS, build_profile
 from ..database import get_db
-from ..models import LearningPlan, PlanItem
+from ..models import LearningPlan, PlanItem, User
 from ..schemas_plan import (
     MatchOut, NextPlanOut, PlanGenerateRequest, PlanGenerateResponse, PlanItemOut, PlanOut,
 )
@@ -25,12 +27,31 @@ def _enrich(line: str) -> list[dict]:
         return []
 
 
+def _student_hint(profile: User | None) -> dict | None:
+    """把档案翻译成规划 Agent 能用的学生信息：昵称、年龄、自评水平、目标句长。"""
+    if profile is None:
+        return None
+    level = profile.english_level if profile.english_level in LEVELS else "beginner"
+    lo, hi, interval, _ = LEVELS[level]
+    return {
+        "name": profile.name or "小朋友",
+        "age": profile.age,
+        "level": level,
+        "level_label": {"starter": "入门", "beginner": "初级",
+                        "elementary": "进阶", "intermediate": "熟练"}[level],
+        "word_range": [lo, hi],
+        "interval_minutes": interval,
+    }
+
+
 @router.post("/generate", response_model=PlanGenerateResponse)
-def generate_plan(payload: PlanGenerateRequest, db: Session = Depends(get_db)):
-    """由 ReAct Agent 自动搜片、下载合法字幕、选句并落库。"""
+def generate_plan(payload: PlanGenerateRequest, db: Session = Depends(get_db),
+                  profile: User | None = Depends(current_profile)):
+    """由 ReAct Agent 自动搜片、下载合法字幕、选句并落库；选句会参考档案里的年龄与水平。"""
     try:
         result = run_plan_agent(
-            payload.movie, count=payload.count, interval_minutes=payload.every_minutes
+            payload.movie, count=payload.count, interval_minutes=payload.every_minutes,
+            student=_student_hint(profile),
         )
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"计划生成失败：{exc}") from exc
@@ -43,7 +64,7 @@ def generate_plan(payload: PlanGenerateRequest, db: Session = Depends(get_db)):
     aliases = list(dict.fromkeys([payload.movie.strip(), title]))  # 用户输入 + TMDB 名，中文名也能匹配
 
     plan = LearningPlan(
-        user_id=payload.user_id,
+        user_id=profile.id if profile else payload.user_id,
         title=title,
         tmdb_id=movie.get("tmdb_id"),
         subtitle_path=result["subtitle_path"],
@@ -97,8 +118,12 @@ def _to_out(item: PlanItem) -> PlanItemOut:
 
 
 @router.get("", response_model=list[PlanOut])
-def list_plans(db: Session = Depends(get_db)):
-    plans = db.query(LearningPlan).order_by(LearningPlan.id.desc()).all()
+def list_plans(db: Session = Depends(get_db), profile: User | None = Depends(current_profile)):
+    q = db.query(LearningPlan)
+    q = q.filter(LearningPlan.user_id == profile.id) if profile else q.filter(
+        LearningPlan.user_id.is_(None)
+    )
+    plans = q.order_by(LearningPlan.id.desc()).all()
     out = []
     for p in plans:
         item = PlanOut.model_validate(p)
@@ -135,12 +160,17 @@ def _match_score(plan: LearningPlan, query: str) -> int:
     return best
 
 
-def _best_plan(db: Session, title: str) -> LearningPlan | None:
+def _best_plan(db: Session, title: str, user_id: int | None = None) -> LearningPlan | None:
+    """只在当前档案（user_id=None 表示老数据）的计划里匹配，避免串到别人身上。"""
     query = _norm_title(title)
     if not query:
         return None
+    q = db.query(LearningPlan)
+    q = q.filter(LearningPlan.user_id == user_id) if user_id is not None else q.filter(
+        LearningPlan.user_id.is_(None)
+    )
     best_plan, best_score = None, 0
-    for plan in db.query(LearningPlan).order_by(LearningPlan.id.desc()).all():
+    for plan in q.order_by(LearningPlan.id.desc()).all():
         score = _match_score(plan, query)
         if score > best_score:
             best_plan, best_score = plan, score
@@ -148,16 +178,18 @@ def _best_plan(db: Session, title: str) -> LearningPlan | None:
 
 
 @router.get("/match", response_model=MatchOut)
-def match_plan(title: str, db: Session = Depends(get_db)):
+def match_plan(title: str, db: Session = Depends(get_db),
+               profile: User | None = Depends(current_profile)):
     """按影片名匹配已有计划（Chrome 插件打开爱奇艺时调用，支持中英文与站点标题）。"""
-    plan = _best_plan(db, title)
+    plan = _best_plan(db, title, profile.id if profile else None)
     if not plan:
         return MatchOut(matched=False)
     return MatchOut(matched=True, plan_id=plan.id, title=plan.title, item_count=plan.item_count)
 
 
 @router.get("/next", response_model=NextPlanOut)
-def next_plan(title: str, force_new: bool = False, db: Session = Depends(get_db)):
+def next_plan(title: str, force_new: bool = False, db: Session = Depends(get_db),
+              profile_user: User | None = Depends(current_profile)):
     """打开影片时调用：读历史判断水平，未学完就续学，学完则按当前能力生成新计划。
 
     - resume：同一部片还有没学完的句子，直接接着学；
@@ -167,11 +199,10 @@ def next_plan(title: str, force_new: bool = False, db: Session = Depends(get_db)
     from pathlib import Path
 
     from ..agent.react import bucket_candidates
-    from ..learning.profile import build_profile
     from ..subtitles import service as sub
 
-    profile = build_profile(db)
-    plan = _best_plan(db, title)
+    profile = build_profile(db, profile_user)
+    plan = _best_plan(db, title, profile_user.id if profile_user else None)
     if plan is None:
         raise HTTPException(status_code=404, detail="这部影片还没有学习计划，请先用 /plans/generate 生成")
 

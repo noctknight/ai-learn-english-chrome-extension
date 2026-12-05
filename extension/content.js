@@ -24,6 +24,7 @@
     running: false,
     briefs: {},
     lastT: null,
+    activeProfile: null,     // {id, name, level_label}
   };
 
   const send = (msg) => new Promise((resolve) => chrome.runtime.sendMessage(msg, resolve));
@@ -243,6 +244,42 @@
       .list li .sc.pass { color: #7ee2a8; }
       .list li .sc.fail { color: #ffb3b3; }
       .list .empty { color: #5f7393; font-size: 12px; background: none; padding: 2px; }
+      /* 首次使用 / 切换学习者：盖住整页的设置卡片 */
+      .gate { position: fixed; inset: 0; z-index: 2147483602; display: grid; place-items: center;
+        background: rgba(4,8,16,.72); backdrop-filter: blur(6px);
+        font: 14px/1.65 -apple-system, "PingFang SC", sans-serif; }
+      .gate.hidden { display: none; }
+      .gateCard { width: min(420px, calc(100vw - 40px)); max-height: calc(100vh - 80px); overflow-y: auto;
+        box-sizing: border-box; padding: 22px 22px 18px; border-radius: 18px; color: #e8f0ff;
+        background: linear-gradient(165deg, rgba(18,27,46,.99), rgba(9,14,25,.99));
+        border: 1px solid rgba(120,170,255,.22); box-shadow: 0 24px 64px rgba(0,0,0,.6); }
+      .gateCard h3 { margin: 0; font-size: 17px; }
+      .gateCard p { margin: 6px 0 0; font-size: 12.5px; color: #8fa4c4; }
+      .gateCard label { display: block; margin: 14px 0 0; font-size: 12.5px; color: #a8bad4; }
+      .gateCard input { width: 100%; box-sizing: border-box; margin-top: 6px; padding: 9px 11px;
+        border-radius: 10px; border: 1px solid rgba(255,255,255,.16);
+        background: rgba(255,255,255,.06); color: #eaf1ff; font-size: 14px; font-family: inherit; }
+      .gateCard input:focus { outline: none; border-color: #3b82f6; }
+      .gateLevels { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+      .gateLevels button { all: unset; cursor: pointer; padding: 9px 10px; border-radius: 10px;
+        background: #141f33; border: 1px solid rgba(120,170,255,.18); color: #c6d3e6; font-size: 12.5px; line-height: 1.5; }
+      .gateLevels button b { display: block; font-size: 13px; color: #e8f0ff; }
+      .gateLevels button.on { border-color: #3b82f6; background: rgba(59,130,246,.16); }
+      .gateList { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
+      .gateList button { all: unset; cursor: pointer; padding: 11px 12px; border-radius: 11px;
+        background: #141f33; border: 1px solid rgba(120,170,255,.18); color: #dbe7ff; font-size: 13.5px;
+        display: flex; justify-content: space-between; gap: 10px; }
+      .gateList button em { font-style: normal; color: #7f93b3; font-size: 12px; }
+      .gateList button:hover { border-color: #9ecbff; }
+      .gateSubmit { width: 100%; margin-top: 16px; padding: 11px 0; border: none; border-radius: 11px;
+        background: #3b82f6; color: #fff; font-size: 14.5px; font-weight: 700; cursor: pointer; font-family: inherit; }
+      .gateSubmit:disabled { background: #33456b; cursor: default; }
+      .gateErr { margin-top: 10px; font-size: 12.5px; color: #ffb3b3; min-height: 18px; }
+      .gateFoot { margin-top: 10px; display: flex; justify-content: space-between; }
+      .gateFoot button { all: unset; cursor: pointer; font-size: 12px; color: #7f93b3; }
+      .gateFoot button:hover { color: #9ecbff; }
+      .who { font-size: 11.5px; padding: 2px 8px; border-radius: 999px; cursor: pointer;
+        background: #1b2740; color: #9ecbff; border: 1px solid rgba(120,170,255,.18); }
     </style>
     <div class="shell" id="shell">
       <div class="orbRow">
@@ -254,6 +291,7 @@
           <div class="title" id="title">跟读教练</div>
           <div class="sub" id="sub">正在读取你的学习记录…</div>
         </div>
+        <button class="who" id="who" title="切换学习者">设置</button>
         <button id="toggle">收起</button>
       </div>
       <div class="body">
@@ -296,6 +334,30 @@
       </div>
     </div>
     <button class="bubble" id="bubble" title="展开跟读教练">英</button>
+    <div class="gate hidden" id="gate">
+      <div class="gateCard">
+        <h3 id="gateTitle">先认识一下</h3>
+        <p id="gateHint">一台电脑可以给多个小朋友各建一份档案，学习计划和记录互不干扰。</p>
+        <div class="gateList" id="gateList"></div>
+        <div id="gateForm">
+          <label>昵称<input id="pName" maxlength="24" placeholder="例如 小雨" /></label>
+          <label>年龄（可选）<input id="pAge" type="number" min="3" max="99" placeholder="例如 7" /></label>
+          <label>英语水平（不确定选「入门」，学几句后会自动校准）</label>
+          <div class="gateLevels" id="pLevels">
+            <button data-level="starter"><b>入门</b>3-8 词，刚开口</button>
+            <button data-level="beginner" class="on"><b>初级</b>4-9 词，能跟短句</button>
+            <button data-level="elementary"><b>进阶</b>5-11 词，句子能听懂</button>
+            <button data-level="intermediate"><b>熟练</b>7-14 词，挑战长句</button>
+          </div>
+        </div>
+        <div class="gateErr" id="gateErr"></div>
+        <button class="gateSubmit" id="gateSubmit">开始学习</button>
+        <div class="gateFoot">
+          <button id="gateManage">管理多个学习者</button>
+          <button id="gateRefresh">刷新</button>
+        </div>
+      </div>
+    </div>
   `;
   document.documentElement.appendChild(host);
 
@@ -630,6 +692,7 @@
 
   $("toggle").addEventListener("click", () => setCollapsed(true));
   $("bubble").addEventListener("click", () => setCollapsed(false));
+  $("who").addEventListener("click", () => send({ type: "OPEN_OPTIONS" }));
 
   try {
     chrome.storage.local.get({ coachCollapsed: false }, ({ coachCollapsed }) => {
@@ -849,8 +912,9 @@
     $("title").textContent =
       `${state.plan?.title || "跟读教练"}${state.items.length ? ` · ${done}/${state.items.length} 句` : ""}`;
     if (!p) return;
+    const who = state.activeProfile ? `<span class="chip">${escapeHtml(state.activeProfile.name)}</span>` : "";
     $("sub").innerHTML =
-      `<span class="chip">${p.level_label}</span>目标 ${p.target_words[0]}-${p.target_words[1]} 词` +
+      who + `<span class="chip">${p.level_label}</span>目标 ${p.target_words[0]}-${p.target_words[1]} 词` +
       ` · 每 ${p.interval_minutes} 分钟一句` + (state.note ? ` · ${state.note}` : "");
   }
 
@@ -1601,8 +1665,107 @@
     }
   }
 
+  // ---------- 学习者档案 ----------
+  // 一台机器多份档案：首次使用（或当前没选人）弹设置卡片，选谁就把 profileId 存到本地，
+  // 之后每个 API 请求都会带上 X-Profile-Id，后端按档案隔离计划、记录和 MA 会话。
+  async function fetchProfiles() {
+    const r = await send({ type: "PROFILE_LIST" });
+    return r && r.ok ? (r.data || []) : null;
+  }
+
+  function openGate(profiles) {
+    return new Promise((resolve) => {
+      const gate = $("gate");
+      const listEl = $("gateList");
+      const formEl = $("gateForm");
+      const submit = $("gateSubmit");
+      let items = profiles.slice();
+      let creating = items.length === 0;
+
+      const setCreating = (on) => {
+        creating = on;
+        formEl.style.display = on ? "" : "none";
+        submit.textContent = on ? "创建并开始" : "新建学习者";
+        if (!on) renderList();
+      };
+
+      const renderList = () => {
+        if (!items.length) { listEl.innerHTML = ""; return; }
+        listEl.innerHTML = items.map((it) => `<button data-pid="${it.id}">
+            <span>${escapeHtml(it.name)}</span>
+            <em>${escapeHtml(it.level_label)} · ${it.plan_count} 部计划</em>
+          </button>`).join("");
+        listEl.querySelectorAll("button").forEach((btn) => {
+          btn.addEventListener("click", async () => {
+            const pid = Number(btn.dataset.pid);
+            await send({ type: "PROFILE_SELECT", profileId: pid });
+            const picked = items.find((x) => x.id === pid);
+            gate.classList.add("hidden");
+            resolve(picked || null);
+          });
+        });
+      };
+
+      $("gateTitle").textContent = items.length ? "今天是谁来学？" : "先认识一下";
+      $("gateHint").textContent = items.length
+        ? "选一个学习者，学习计划和记录都是各自分开的。"
+        : "一台电脑可以给多个小朋友各建一份档案，学习计划和记录互不干扰。";
+      $("gateErr").textContent = "";
+      setCreating(creating);
+      renderList();
+      gate.classList.remove("hidden");
+
+      $("pLevels").querySelectorAll("button").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          $("pLevels").querySelectorAll("button").forEach((b) => b.classList.remove("on"));
+          btn.classList.add("on");
+        });
+      });
+
+      $("gateManage").onclick = () => send({ type: "OPEN_OPTIONS" });
+      $("gateRefresh").onclick = async () => {
+        const fresh = await fetchProfiles();
+        if (!fresh) { $("gateErr").textContent = "连不上本地服务，先启动后端"; return; }
+        items = fresh;
+        $("gateTitle").textContent = items.length ? "今天是谁来学？" : "先认识一下";
+        setCreating(items.length === 0);
+        renderList();
+      };
+
+      submit.onclick = async () => {
+        if (!creating) { setCreating(true); return; }
+        const name = ($("pName").value || "").trim();
+        const ageRaw = ($("pAge").value || "").trim();
+        if (!name) { $("gateErr").textContent = "先填个昵称吧"; $("pName").focus(); return; }
+        const level = $("pLevels").querySelector("button.on")?.dataset.level || "beginner";
+        const payload = { name, english_level: level };
+        if (ageRaw) payload.age = Number(ageRaw);
+        submit.disabled = true;
+        submit.textContent = "创建中…";
+        const r = await send({ type: "PROFILE_CREATE", profile: payload });
+        submit.disabled = false;
+        submit.textContent = "创建并开始";
+        if (!r || !r.ok) { $("gateErr").textContent = (r && r.error) || "创建失败，稍后再试"; return; }
+        await send({ type: "PROFILE_SELECT", profileId: r.data.id });
+        gate.classList.add("hidden");
+        resolve(r.data);
+      };
+    });
+  }
+
+  async function ensureProfile() {
+    const profiles = await fetchProfiles();
+    if (profiles === null) return null;          // 后端不可用，交给后面的离线提示
+    if (!profiles.length) return openGate([]);   // 首次使用：必须建一个
+    const cur = await send({ type: "PROFILE_CURRENT" });
+    const pid = Number(cur?.data?.profileId || 0);
+    const hit = profiles.find((x) => x.id === pid);
+    return hit || openGate(profiles);
+  }
+
   async function init(overrideTitle) {
     layout();
+    state.activeProfile = await ensureProfile();
     const override = (overrideTitle && String(overrideTitle).trim()) || "";
     $("idle").classList.remove("hidden");
     if (!override) {
@@ -1641,8 +1804,10 @@
         state.plan = { title: next.data.title };
         state.profile = next.data.profile;
         state.note = next.data.note || "";
+        const whoChip = state.activeProfile
+          ? `<span class="chip">${escapeHtml(state.activeProfile.name)}</span>` : "";
         $("sub").innerHTML =
-          `<span class="chip">${state.profile.level_label}</span>` +
+          whoChip + `<span class="chip">${state.profile.level_label}</span>` +
           `目标 ${state.profile.target_words[0]}-${state.profile.target_words[1]} 词 · ` +
           `均分 ${state.profile.avg_score}`;
         break;

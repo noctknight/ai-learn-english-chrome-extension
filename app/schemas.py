@@ -114,3 +114,33 @@ class StatsOut(BaseModel):
     mastered_words: int
     due_now: int
     average_recall_probability: float
+
+
+# ---------- 学习者档案（多用户） ----------
+
+class ProfileCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=24, description="昵称，面板上显示")
+    age: int | None = Field(None, ge=3, le=99)
+    english_level: str = Field(
+        "beginner",
+        pattern="^(starter|beginner|elementary|intermediate)$",
+        description="自评水平：starter 入门 / beginner 初级 / elementary 进阶 / intermediate 熟练",
+    )
+
+
+class ProfileUpdate(BaseModel):
+    name: str | None = Field(None, min_length=1, max_length=24)
+    age: int | None = Field(None, ge=3, le=99)
+    english_level: str | None = Field(None, pattern="^(starter|beginner|elementary|intermediate)$")
+
+
+class ProfileSummary(BaseModel):
+    id: int
+    name: str
+    age: int | None
+    english_level: str
+    level_label: str
+    plan_count: int
+    created_at: datetime
+
+    model_config = {"from_attributes": True}

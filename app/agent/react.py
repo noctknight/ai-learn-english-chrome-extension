@@ -16,6 +16,7 @@ from ..subtitles import service as sub
 @dataclass
 class PlanAgentState:
     movie: dict | None = None
+    word_range: tuple[int, int] = (5, 14)   # 目标句长，随学生水平收放
     timeline: list[dict] = field(default_factory=list)
     subtitle_path: str = ""
     selected: list[dict] = field(default_factory=list)
@@ -115,6 +116,7 @@ TOOLS = [
 ]
 
 SYSTEM_PROMPT = """你是一个英语学习计划规划 Agent，服务对象是 5-10 岁儿童（及成人学习者）。
+{student_hint}
 你的任务是：为一部电影挑选最适合"暂停跟读"的英文句子，形成学习计划。
 
 工作流程（必须逐步执行）：
@@ -128,7 +130,7 @@ SYSTEM_PROMPT = """你是一个英语学习计划规划 Agent，服务对象是 
    - 否则按目标句数挑选：用 read_lines 分页浏览候选句（至少浏览 3 页、覆盖影片前中后段），挑选 {count} 句提交。
 
 选句标准：
-- 5-14 个英文单词，句子完整、语法清晰；
+- {word_lo}-{word_hi} 个英文单词（按学生当前水平），句子完整、语法清晰；
 - 口语化、高频表达、可迁移到日常对话；
 - 内容适合儿童（避免暴力、成人、复杂讽刺）；
 - 有中文字幕辅助理解；
@@ -250,7 +252,7 @@ def _tool_read_lines(state: PlanAgentState, args: dict) -> dict:
 
 def _tool_scan_timeline(state: PlanAgentState, args: dict) -> dict:
     minutes = float(args.get("interval_minutes") or 2)
-    picks = bucket_candidates(state.timeline, int(minutes * 60_000))
+    picks = bucket_candidates(state.timeline, int(minutes * 60_000), word_range=state.word_range)
     state.buckets = picks
     duration = round(state.timeline[-1]["end_ms"] / 60_000, 1) if state.timeline else 0
     return {
@@ -292,19 +294,35 @@ _HANDLERS = {
 }
 
 
+def _format_student(student: dict | None) -> tuple[str, int, int]:
+    """把档案信息写成 prompt 里的学生段落，同时给出目标句长。"""
+    if not student:
+        return ("学生：未填档案，按 5-14 词的中性标准挑句。", 5, 14)
+    lo, hi = (student.get("word_range") or [5, 14])[:2]
+    age = f"{student['age']} 岁" if student.get("age") else "年龄未填"
+    text = (
+        f"学生：{student.get('name') or '小朋友'}，{age}，自评英语水平「{student.get('level_label')}」"
+        f"（{student.get('level')}），目标句长 {lo}-{hi} 个英文单词。"
+        "句子要让他念得下来、有成就感；宁可短一点、清楚一点，不要选长难句。"
+    )
+    return text, int(lo), int(hi)
+
+
 def run_plan_agent(
     movie_query: str,
     *,
     count: int = 12,
     interval_minutes: float | None = None,
     max_steps: int = 16,
+    student: dict | None = None,
 ) -> dict:
     """执行 ReAct 循环，返回选句计划与推理轨迹。
 
     interval_minutes 不为空时，按固定时间间隔覆盖全片（如每 2 分钟一句），
     句数由影片时长决定，count 只作为兜底提示。
     """
-    state = PlanAgentState()
+    student_hint, word_lo, word_hi = _format_student(student)
+    state = PlanAgentState(word_range=(word_lo, word_hi))
     if interval_minutes:
         interval_hint = f"本次要求每 {interval_minutes:g} 分钟一句，覆盖全片"
         user_msg = (
@@ -316,7 +334,10 @@ def run_plan_agent(
         user_msg = f"目标影片：{movie_query}，请生成 {count} 句跟读学习计划。"
 
     messages: list[dict] = [
-        {"role": "system", "content": SYSTEM_PROMPT.format(count=count, interval_hint=interval_hint)},
+        {"role": "system", "content": SYSTEM_PROMPT.format(
+            count=count, interval_hint=interval_hint, student_hint=student_hint,
+            word_lo=word_lo, word_hi=word_hi,
+        )},
         {"role": "user", "content": user_msg},
     ]
 

@@ -4,23 +4,82 @@
   <meta charset="utf-8" />
   <title>AI 英语跟读教练 · 设置</title>
   <style>
-    body { font: 14px/1.7 -apple-system, "PingFang SC", sans-serif; margin: 32px; color: #1f2937; }
-    h1 { font-size: 18px; }
-    label { display: block; margin: 16px 0 6px; font-weight: 600; }
-    input { width: 360px; padding: 8px 10px; border: 1px solid #d1d5db; border-radius: 8px; }
-    button { margin-top: 18px; padding: 9px 18px; border: none; border-radius: 8px;
-      background: #2563eb; color: #fff; cursor: pointer; }
-    .hint { color: #6b7280; font-size: 12px; margin-top: 10px; }
-    #result { margin-top: 14px; font-size: 13px; }
+    body { font: 14px/1.7 -apple-system, "PingFang SC", sans-serif; margin: 32px auto; max-width: 720px;
+      padding: 0 20px 60px; color: #1f2937; }
+    h1 { font-size: 19px; margin-bottom: 4px; }
+    h2 { font-size: 15px; margin: 28px 0 8px; }
+    .muted { color: #6b7280; font-size: 12.5px; }
+    label { display: block; margin: 12px 0 4px; font-weight: 600; font-size: 13px; }
+    input, select { width: 100%; box-sizing: border-box; padding: 8px 10px;
+      border: 1px solid #d1d5db; border-radius: 8px; font-size: 14px; font-family: inherit; }
+    button { padding: 8px 14px; border: none; border-radius: 8px; background: #2563eb; color: #fff;
+      cursor: pointer; font-size: 13.5px; font-family: inherit; }
+    button.ghost { background: #eef2ff; color: #3730a3; }
+    button.danger { background: #fee2e2; color: #b91c1c; }
+    button:disabled { opacity: .5; cursor: default; }
+    .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .card { border: 1px solid #e5e7eb; border-radius: 12px; padding: 14px 16px; margin-bottom: 10px; }
+    .card.active { border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37,99,235,.12); }
+    .card .top { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
+    .card b { font-size: 15px; }
+    .tag { font-size: 11.5px; padding: 2px 8px; border-radius: 999px; background: #eef2ff; color: #3730a3; }
+    .tag.on { background: #2563eb; color: #fff; }
+    .meta { color: #6b7280; font-size: 12.5px; margin-top: 4px; }
+    .actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+    #form { border: 1px dashed #cbd5e1; border-radius: 12px; padding: 16px; margin-top: 10px; display: none; }
+    #form.show { display: block; }
+    .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    #msg { margin-top: 10px; font-size: 13px; min-height: 20px; }
+    .ok { color: #059669; } .err { color: #b91c1c; }
+    .hint { margin-top: 8px; font-size: 12px; color: #6b7280; }
   </style>
 </head>
 <body>
   <h1>AI 英语跟读教练</h1>
-  <label for="apiBase">本地 API 地址</label>
-  <input id="apiBase" placeholder="http://127.0.0.1:8000" />
-  <div class="hint">先在本地运行 <code>python -m uvicorn app.main:app --port 8000</code>，再打开爱奇艺播放已生成计划的影片。</div>
-  <button id="save">保存</button>
-  <div id="result"></div>
+  <div class="muted">本地优先：学习数据都存在你自己机器的 SQLite 里。</div>
+
+  <h2>本地 API 地址</h2>
+  <div class="row">
+    <input id="apiBase" placeholder="http://127.0.0.1:8000" style="flex:1;min-width:260px" />
+    <button id="saveApi">保存</button>
+  </div>
+  <div class="hint">先在本地跑起后端（<code>./scripts/dev.sh</code>），插件和这个页面都靠它存取档案与计划。</div>
+
+  <h2>学习者档案</h2>
+  <div class="muted">一台电脑可以建多份档案：昵称不同、水平不同，学习计划和记录各自分开，互不影响。</div>
+  <div id="list" style="margin-top:12px"></div>
+  <div class="row" style="margin-top:12px">
+    <button id="addBtn" class="ghost">＋ 新建学习者</button>
+    <button id="reloadBtn" class="ghost">刷新</button>
+  </div>
+
+  <div id="form">
+    <div class="grid2">
+      <div>
+        <label for="pName">昵称</label>
+        <input id="pName" maxlength="24" placeholder="例如 小雨" />
+      </div>
+      <div>
+        <label for="pAge">年龄（可选）</label>
+        <input id="pAge" type="number" min="3" max="99" placeholder="例如 7" />
+      </div>
+    </div>
+    <label for="pLevel">英语水平</label>
+    <select id="pLevel">
+      <option value="starter">入门 · 3-8 词，刚开口</option>
+      <option value="beginner" selected>初级 · 4-9 词，能跟短句</option>
+      <option value="elementary">进阶 · 5-11 词，句子能听懂</option>
+      <option value="intermediate">熟练 · 7-14 词，挑战长句</option>
+    </select>
+    <div class="hint">不确定就选「入门 / 初级」，学满 5 句后系统会按实际表现自动校准。</div>
+    <div class="actions">
+      <button id="submitBtn">保存</button>
+      <button id="cancelBtn" class="ghost">取消</button>
+    </div>
+  </div>
+
+  <div id="msg"></div>
+
   <script src="options.js"></script>
 </body>
 </html>

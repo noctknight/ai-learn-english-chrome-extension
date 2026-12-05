@@ -6,11 +6,21 @@ async function getApiBase() {
   return (apiBase || DEFAULT_API).replace(/\/$/, "");
 }
 
+async function getProfileId() {
+  const { profileId } = await chrome.storage.local.get({ profileId: 0 });
+  return Number(profileId) || 0;
+}
+
 async function apiFetch(path, options = {}, retries = 1) {
   const base = await getApiBase();
+  // 每个请求都带上当前档案，后端据此隔离计划 / 学习记录 / MA 会话
+  const headers = new Headers(options.headers || {});
+  const pid = await getProfileId();
+  if (pid) headers.set("X-Profile-Id", String(pid));
+  const init = { ...options, headers };
   let resp;
   try {
-    resp = await fetch(base + path, options);
+    resp = await fetch(base + path, init);
   } catch (err) {
     // MV3 的 service worker 会被回收，第一次 fetch 偶尔直接 Failed to fetch，重试一次
     if (retries > 0 && /Failed to fetch|NetworkError|ERR_/i.test(String(err))) {
@@ -79,6 +89,49 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       }
       if (msg.type === "END_SESSION") {
         return sendResponse({ ok: true, data: await apiFetch(`/sessions/${msg.sessionId}/end`, { method: "POST" }) });
+      }
+      if (msg.type === "PROFILE_LIST") {
+        return sendResponse({ ok: true, data: await apiFetch("/profiles") });
+      }
+      if (msg.type === "PROFILE_CREATE") {
+        return sendResponse({
+          ok: true,
+          data: await apiFetch("/profiles", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(msg.profile || {}),
+          }),
+        });
+      }
+      if (msg.type === "PROFILE_UPDATE") {
+        return sendResponse({
+          ok: true,
+          data: await apiFetch(`/profiles/${msg.profileId}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(msg.profile || {}),
+          }),
+        });
+      }
+      if (msg.type === "PROFILE_DELETE") {
+        return sendResponse({
+          ok: true,
+          data: await apiFetch(`/profiles/${msg.profileId}`, { method: "DELETE" }),
+        });
+      }
+      if (msg.type === "PROFILE_PROGRESS") {
+        return sendResponse({ ok: true, data: await apiFetch(`/profiles/${msg.profileId}/progress`) });
+      }
+      if (msg.type === "PROFILE_SELECT") {
+        await chrome.storage.local.set({ profileId: Number(msg.profileId) || 0 });
+        return sendResponse({ ok: true, data: { profileId: Number(msg.profileId) || 0 } });
+      }
+      if (msg.type === "PROFILE_CURRENT") {
+        return sendResponse({ ok: true, data: { profileId: await getProfileId() } });
+      }
+      if (msg.type === "OPEN_OPTIONS") {
+        chrome.runtime.openOptionsPage();
+        return sendResponse({ ok: true });
       }
       if (msg.type === "HEALTH") {
         return sendResponse({ ok: true, data: await apiFetch("/health") });

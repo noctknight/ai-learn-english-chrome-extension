@@ -4,6 +4,7 @@
 - 交互式文档：`/docs`（Swagger）、`/redoc`
 - 数据格式：JSON；音频以 **base64 字符串** 放在 JSON 里，不传 `multipart`
 - 认证：无（仅监听本机，CORS 全开给插件用）
+- 学习者隔离：业务接口都认 `X-Profile-Id` 请求头（档案 id）。带上只看该档案的数据；不带只看 `user_id IS NULL` 的老数据；id 不存在返回 404 `{"detail": "档案不存在，请在插件设置里重新选一个"}`
 
 ## 错误约定
 
@@ -126,6 +127,26 @@
 ### `POST /sessions/{session_id}/end`
 
 结束会话，返回本次 `attempts / passed / avg_score / study_ms`。
+
+## 学习者档案
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/profiles` | 档案列表（各带计划数与当前水平标签） |
+| `POST` | `/profiles` | 新建档案；库里还没有任何档案时，顺带认领 `user_id IS NULL` 的计划与会话 |
+| `GET` | `/profiles/{id}` | 单个档案 |
+| `PATCH` | `/profiles/{id}` | 改昵称 / 年龄 / 英语水平 |
+| `DELETE` | `/profiles/{id}` | 删档案，级联删该档案的计划、句子、会话、事件、记忆 |
+| `GET` | `/profiles/{id}/progress` | 该档案的学习进度（句数、均分、最近记录） |
+
+```json
+// POST /profiles
+{ "name": "小雨", "age": 7, "english_level": "beginner" }
+// -> { "id": 1, "name": "小雨", "age": 7, "english_level": "beginner",
+//      "level_label": "初级", "plan_count": 5 }
+```
+
+`english_level` 只收 `starter / beginner / elementary / intermediate`（入门 / 初级 / 中级 / 进阶）。它只决定「起步句子长度」，学满 5 次跟读后按实际表现自动校准。
 
 ## 学习画像与记录
 

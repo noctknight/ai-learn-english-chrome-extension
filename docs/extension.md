@@ -99,6 +99,23 @@ idle ──到句尾──> speaking（示范英文/中文）
 | `chrome.storage.local.offset:<planId>` | 该片字幕偏移（ms） |
 | `chrome.storage.local.manual:<planId>` | 手动校准过就锁住自动值 |
 | `chrome.storage.local.coachCollapsed` | 面板是否收起 |
+| `chrome.storage.local.profileId` | 当前学习者档案 id（每次请求带 `X-Profile-Id`） |
+
+## 首次引导与多档案
+
+`content.js` 的 `init()` 第一步就 `await ensureProfile()`，之后才开始读计划：
+
+| 后端档案数 | 卡片表现 |
+|---|---|
+| 0 | 全屏「先认识一下」卡片，昵称 / 年龄 / 4 档英语水平必填，不建完不进主流程 |
+| ≥1 且本地没选人 | 「今天是谁来学？」列表，点一下即定 |
+| 已有本地 `profileId` | 静默通过，面板标题旁显示昵称 |
+
+卡片是 shadow DOM 里的 `#gate`（`position: fixed` 铺满视口，`z-index` 高于面板），所以视频没出画面、面板还没显示时也能弹。建完档案卡片立即收起，`ensureProfile()` resolve 成 `{id, name, level_label}` 存进 `state.activeProfile`。
+
+切换 / 增删档案走设置页（`options.html`）：`chrome://extensions` → 详情 → 扩展程序选项，或点面板标题旁的昵称 / 卡片底部「管理多个学习者」。设置页里能改 API 地址、建档案、改昵称年龄水平、设为当前、删除。
+
+删除档案会级联删掉该档案的计划与学习记录（后端 `/profiles/{id}` 的既定行为），当前档案被删后插件下次打开会重新让你选人。
 
 ## 权限
 

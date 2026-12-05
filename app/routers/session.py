@@ -8,9 +8,10 @@ from sqlalchemy.orm import Session
 from .. import llm
 from ..agent import coach
 from ..database import get_db
+from ..deps import current_profile
 from ..learning import validity
 from ..learning.levels import get_brief
-from ..models import LearningMemory, LearningPlan, PlanItem, StudySession
+from ..models import LearningMemory, LearningPlan, PlanItem, StudySession, User
 from ..schemas_plan import (
     AttemptResult, PlanItemOut, SessionEndOut, SessionStartOut, WordAttemptResult,
 )
@@ -30,13 +31,19 @@ def _item_out(item: PlanItem) -> PlanItemOut:
 
 
 @router.post("/plans/{plan_id}/start", response_model=SessionStartOut)
-def start_session(plan_id: int, user_id: int | None = None, db: Session = Depends(get_db)):
+def start_session(plan_id: int, user_id: int | None = None, db: Session = Depends(get_db),
+                  profile: User | None = Depends(current_profile)):
     """创建学习会话，一次性返回计划全部句子与已有进度（插件本地按时间轴触发暂停）。"""
     plan = db.get(LearningPlan, plan_id)
     if not plan:
         raise HTTPException(status_code=404, detail="计划不存在")
+    # 别让 A 档案拿到 B 档案的计划：带档案头就必须对得上
+    if profile is not None and plan.user_id != profile.id:
+        raise HTTPException(status_code=404, detail="这个计划属于另一个学习者")
 
-    session = StudySession(user_id=user_id, plan_id=plan.id)
+    # 会话归属跟着计划走：同一台机器上的多个档案，学习记录天然分开
+    session = StudySession(user_id=plan.user_id if plan.user_id is not None else user_id,
+                           plan_id=plan.id)
     db.add(session)
     plan.status = "learning"
     db.commit()
@@ -66,7 +73,8 @@ async def submit_attempt(
         raise HTTPException(status_code=404, detail="计划项不存在")
     # 会话可能早就失效（清过数据 / 换过 db / 服务重装）：按计划项补建一个，别让用户白读一遍
     if not session or session.plan_id != item.plan_id:
-        session = StudySession(user_id=None, plan_id=item.plan_id)
+        owner = db.get(LearningPlan, item.plan_id).user_id if item.plan_id else None
+        session = StudySession(user_id=owner, plan_id=item.plan_id)
         db.add(session)
         db.commit()
         db.refresh(session)
@@ -167,7 +175,8 @@ async def submit_word(
     if not item:
         raise HTTPException(status_code=404, detail="计划项不存在")
     if not session or session.plan_id != item.plan_id:
-        session = StudySession(user_id=None, plan_id=item.plan_id)
+        owner = db.get(LearningPlan, item.plan_id).user_id if item.plan_id else None
+        session = StudySession(user_id=owner, plan_id=item.plan_id)
         db.add(session)
         db.commit()
         db.refresh(session)

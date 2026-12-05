@@ -20,6 +20,7 @@
 - **无效跟读拦截**：录音太短、没声音、念了别的句子、只念半句——不记分、不占次数，直接提示重来。
 - **语音优先的界面**：中文 TTS 引导全流程，不用读屏幕也知道下一步做什么。
 - **贾维斯式光球**：四态动效（等待 / 运算 / 讲解 / 收听）一眼看出插件现在在干什么。
+- **多学习者档案**：一台机器给多个小朋友各建一份档案（昵称 / 年龄 / 英语水平自评），计划、学习记录、教练会话各自隔离；第一次打开强制建档，选错人随时在设置页切换。
 - **全本地**：SQLite + 本地 worker 落盘，无账号、无云同步、无埋点。
 
 ## 目录
@@ -91,7 +92,8 @@ open http://127.0.0.1:8000/docs
 1. 打开 `chrome://extensions`，开启「开发者模式」；
 2. 「加载已解压的扩展程序」→ 选 `extension/` 目录；
 3. 插件选项里确认 API 地址（默认 `http://127.0.0.1:8000`）；
-4. 打开爱奇艺对应影片播放页，右侧出现面板。
+4. 打开爱奇艺对应影片播放页：第一次会弹「先认识一下」卡片，填昵称、年龄、英语水平（4 档自评）才能开始；
+5. 之后右侧出现面板，标题旁是当前学习者的昵称，点它可切换 / 新建档案。
 
 > 想让后端常驻（开机自启、崩溃自动拉起）：`./scripts/service.sh install`，详见 [docs/configuration.md](docs/configuration.md)。
 
@@ -179,7 +181,11 @@ curl -X POST http://127.0.0.1:8000/plans/generate \
 | `POST` | `/sessions/{id}/end` | 结束会话，返回本次统计 |
 | `GET` | `/learning/profile` · `/learning/today` · `/learning/history` | 学习画像、今日进度、最近交互 |
 | `POST` | `/analysis/line` · `/learning/speech` | 台词分析、语音评估（早期 API，仍可用） |
+| `GET` `POST` | `/profiles` | 学习者档案列表 / 新建（第一个档案会自动认领历史计划） |
+| `GET` `PATCH` `DELETE` | `/profiles/{id}` · `/profiles/{id}/progress` | 档案详情、修改、删除，以及单个档案的学习进度 |
 | `GET` | `/health` | 健康检查 |
+
+所有业务接口都认 `X-Profile-Id` 请求头：带上就只看这个档案的数据，不带只看 `user_id IS NULL` 的老数据（CLI 用）。
 
 ## 项目结构
 
@@ -208,7 +214,7 @@ ai-learn-english-chrome-extension/
 # 单元 / 接口测试（模型调用全部 mock，不消耗额度）
 pytest -q
 
-# 插件端到端：Playwright 起假播放页，跑「到点暂停 → 卡片 → 录音 → 评分 → 历史」
+# 插件端到端：Playwright 起假播放页，跑「首次建档 → 到点暂停 → 卡片 → 录音 → 评分 → 历史」
 pip install playwright && playwright install chromium
 python scripts/e2e_extension.py --movie 疯狂动物城
 ```
@@ -244,10 +250,11 @@ UPDATE plan_items SET attempts=0, best_score=0, done=0; UPDATE learning_plans SE
 
 ## 路线图
 
-四个里程碑，详细任务与验收标准见 **[docs/roadmap.md](docs/roadmap.md)**：
+五个里程碑，详细任务与验收标准见 **[docs/roadmap.md](docs/roadmap.md)**：
 
 | 里程碑 | 内容 |
 |---|---|
+| M0 多学习者档案 | ✅ 已交付：昵称 / 年龄 / 水平自评，计划与记录按档案隔离，首次使用强制建档 |
 | M1 多站点 | 抽播放器适配器，支持腾讯视频 / B 站 / YouTube；DRM 平台明确不做 |
 | M2 记忆曲线 | FSRS 管句子与单词复习，`/plans/next` 按 70/30 混入复习句，跨影片复用同一句 |
 | M3 体验与工程债 | 家长周报、多孩子档案、离线模式；合并重复计划、拆 `content.js`、字幕不入库 |

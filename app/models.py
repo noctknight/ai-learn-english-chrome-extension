@@ -44,11 +44,15 @@ class Word(Base):
 
 
 class User(Base):
+    """学习者档案：一台机器上可以建多个（兄弟姐妹各一份），学习数据彼此隔离。"""
+
     __tablename__ = "users"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     external_id: Mapped[str] = mapped_column(String(128), unique=True, index=True)
-    name: Mapped[str] = mapped_column(String(128), default="")
+    name: Mapped[str] = mapped_column(String(128), default="")          # 昵称，面板上显示
+    age: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    english_level: Mapped[str] = mapped_column(String(16), default="beginner")  # starter/beginner/elementary/intermediate
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
     states: Mapped[list["UserWordState"]] = relationship(back_populates="user")

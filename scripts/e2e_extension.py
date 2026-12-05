@@ -122,12 +122,50 @@ def main() -> int:
                   "--autoplay-policy=no-user-gesture-required"],
             viewport={"width": 1280, "height": 800},
         )
+        # 插件默认连 8000；自测可能跑在别的端口，先把 apiBase 写进扩展 storage
+        worker = ctx.service_workers[0] if ctx.service_workers else None
+        if worker is None:
+            try:
+                worker = ctx.wait_for_event("serviceworker", timeout=15000)
+            except Exception:
+                worker = None
+        if worker is not None:
+            worker.evaluate(f"() => chrome.storage.sync.set({{ apiBase: '{args.api}' }})")
+            got = worker.evaluate("() => new Promise(r => chrome.storage.sync.get('apiBase', v => r(v.apiBase)))")
+            print(f"DEBUG apiBase={got}")
+
         page = ctx.new_page()
         page.route("https://www.iqiyi.com/**", handler)
         page.goto("https://www.iqiyi.com/v_test.html")
         page.wait_for_timeout(800)
         vis = shadow(page, "getComputedStyle(r.shadowRoot.getElementById('shell')).visibility")
         check("视频出画面前不显示控制台", vis == "hidden", f"visibility={vis}")
+
+        # 首次使用（这个 chrome profile 没有存过档案）：应弹出设置卡片，必须建完才能继续
+        # 首次档案请求要走一次后端，轮询等卡片出现
+        try:
+            page.wait_for_function(
+                "() => { const h = document.getElementById('ai-english-coach-root');"
+                " if (!h || !h.shadowRoot) return false;"
+                " const g = h.shadowRoot.getElementById('gate');"
+                " return !!g && getComputedStyle(g).display !== 'none'; }",
+                timeout=15000)
+        except Exception:
+            pass
+        gate = shadow(page, "getComputedStyle(r.shadowRoot.getElementById('gate')).display")
+        check("首次使用弹出档案设置卡片", gate != "none", f"display={gate}")
+        if gate != "none":
+            page.evaluate(
+                "() => { const s = document.getElementById('ai-english-coach-root').shadowRoot;"
+                " s.getElementById('pName').value = 'E2E小朋友';"
+                " s.getElementById('pAge').value = '8';"
+                " s.getElementById('gateSubmit').click(); }"
+            )
+            page.wait_for_timeout(2500)
+            gate = shadow(page, "getComputedStyle(r.shadowRoot.getElementById('gate')).display")
+            check("建完档案后设置卡片收起", gate == "none", f"display={gate}")
+            sub_now = shadow(page, "r.shadowRoot.getElementById('sub').textContent") or ""
+            check("面板显示当前学习者", "E2E小朋友" in sub_now, sub_now.strip()[:40])
         page.wait_for_timeout(5000)
 
         title = shadow(page, "r.shadowRoot.getElementById('title').textContent") or ""
