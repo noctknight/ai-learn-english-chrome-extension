@@ -1314,23 +1314,19 @@
     };
 
     // 每秒刷新一次“下一句还有多久”，同时把状态挂到 DOM 上方便排查
-    if (!state.lastHint || Date.now() - state.lastHint > 1000) {
+    if (!state.lastHint || Date.now() - state.lastHint > 500) {
       state.lastHint = Date.now();
       const off = state.offsetMs || 0;
       const next = state.items.find((i) => !i.done && !state.triggered.has(i.id));
       if (!next) {
         $("idle").textContent = "这部片的句子都学过了";
       } else {
-        // 倒计时必须和左边那个时间对得上：还没到句首就算“多久开始”，已经在句内就算“多久后暂停”
+        // 一律倒计时到句首：到那一秒就暂停，开始学这一句
         const startAt = next.start_ms + off;
-        const endAt = (next.end_ms || next.start_ms) + off;
-        if (t < startAt) {
-          $("idle").textContent =
-            `下一句 ${fmt(startAt)} · 还有 ${Math.max(0, Math.ceil((startAt - t) / 1000))} 秒开始`;
-        } else {
-          $("idle").textContent =
-            `这句在说 · ${Math.max(0, Math.ceil((endAt - t) / 1000))} 秒后暂停`;
-        }
+        const left = Math.max(0, Math.ceil((startAt - t) / 1000));
+        $("idle").textContent = left > 0
+          ? `下一句 ${fmt(startAt)} · 还有 ${left} 秒开始`
+          : `下一句 ${fmt(startAt)} · 马上开始`;
       }
       host.dataset.debug = JSON.stringify({
         t: Math.round(t / 1000), prev: Math.round(prev / 1000), jumped,
@@ -1343,24 +1339,23 @@
     }
 
     let lateItem = null;
-    let lateEnd = 0;
+    let lateStart = 0;
     for (const item of state.items) {
       if (item.done || state.triggered.has(item.id)) continue;
-      // 音画同步：等这句原声台词播完再暂停，避免在句首就打断。
+      // 到这句的句首就暂停，从这句开始学（不再等原声台词播完）。
       // state.offsetMs 是这部片的字幕偏移（字幕比画面慢就往后挪）
-      const end = (item.end_ms && item.end_ms > item.start_ms ? item.end_ms : item.start_ms + 1200) +
-        (state.offsetMs || 0);
-      const crossed = !jumped && prev < end && t >= end && t - end <= 5000;
-      const inside = !jumped && t >= end && t <= end + 1500;
+      const startAt = item.start_ms + (state.offsetMs || 0);
+      const crossed = !jumped && prev < startAt && t >= startAt && t - startAt <= 5000;
+      const inside = !jumped && t >= startAt && t <= startAt + 1200;
       if (crossed || inside) {
         fire(item);
         return;
       }
-      // 补触发：计划还在加载、页面卡顿或 tick 被节流时会整段错过句尾窗口，
+      // 补触发：计划还没加载完、页面卡顿或 tick 被节流时会整段错过句首窗口，
       // 只要还没播远就补上，别让这一句永远学不到
-      if (!jumped && t > end && t - end <= 15000) {
-        if (end > lateEnd) { lateEnd = end; lateItem = item; }
-      } else if (!jumped && t > end + 15000) {
+      if (!jumped && t > startAt && t - startAt <= 15000) {
+        if (startAt > lateStart) { lateStart = startAt; lateItem = item; }
+      } else if (!jumped && t > startAt + 15000) {
         state.triggered.add(item.id);   // 早就播过去了，跳过这句，别堵住后面的
       }
     }

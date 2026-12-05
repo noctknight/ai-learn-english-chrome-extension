@@ -66,8 +66,8 @@ def main() -> int:
 
     pending = [i for i in items if not i.get("done")]
     first = (pending or items)[0]
-    # 音画同步：seek 到句尾前一点再播放，验证台词放完才暂停
-    seek_to = max((first["end_ms"] - 900) / 1000.0, 0.0)
+    # 句首暂停：seek 到句首前一点再播放，验证到句首就停
+    seek_to = max((first["start_ms"] - 1500) / 1000.0, 0.0)
     duration = int(max(seek_to + 30, first["end_ms"] / 1000.0 + 10))
 
     tmp = Path(tempfile.mkdtemp(prefix="aicoach-e2e-"))
@@ -195,8 +195,8 @@ def main() -> int:
         en = shadow(page, "r.shadowRoot.getElementById('en').innerText") or ""
         paused = page.evaluate("document.getElementById('v').paused")
         stopped_at = (page.evaluate("document.getElementById('v').currentTime") or 0) * 1000
-        check("台词播完才暂停", paused and stopped_at >= first["end_ms"] - 300,
-              f"停在 {stopped_at/1000:.1f}s / 句尾 {first['end_ms']/1000:.1f}s")
+        check("到句首就暂停", paused and abs(stopped_at - first["start_ms"]) <= 600,
+              f"停在 {stopped_at/1000:.1f}s / 句首 {first['start_ms']/1000:.1f}s")
         shell_cls = shadow(page, "r.shadowRoot.getElementById('shell').className") or ""
         check("到学习点自动展开", "closed" not in shell_cls, shell_cls)
         status = shadow(page, "r.shadowRoot.getElementById('status').textContent") or ""
