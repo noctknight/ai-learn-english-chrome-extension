@@ -178,7 +178,7 @@ python scripts/e2e_extension.py --movie 疯狂动物城 --full     # 追加完�
 
 ## 已知限制
 
-- 音频模型单次评分约 70 秒（已压缩返回字段，瓶颈在音频推理本身，不在输出长度），插件显示"评分中…"期间请勿切走页面。可考虑压缩 `overall_feedback` 字数、`corrections` 上限到 2 条以提速。
+- 评分单次约 2-3 秒：`doubao-seed-2-1` 默认是推理模式，会先写一大段 `reasoning_content` 再回答，把 3 秒的活拖到 70 秒；调用时传 `"thinking": {"type": "disabled"}` 后恢复到 2-3 秒，插件显示"评分中…"期间请勿切走页面。可考虑压缩 `overall_feedback` 字数、`corrections` 上限到 2 条以提速。
 - 浏览器 TTS 依赖系统 voice：macOS 的 Chrome 一般可用 Samantha/Tingting；若某语种没有 voice，那句会跳过播报直接进入跟读。
 - 中文字幕若为繁体（字幕源 cht 版本），卡片直接显示原文，后续可加简繁转换。
 - 真实爱奇艺页面的片名与 `<video>` 选择器按 `h1`/`og:title`/`video` 兜底，若遇到播放器在 iframe 内需再适配。

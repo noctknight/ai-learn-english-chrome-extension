@@ -28,6 +28,7 @@ def chat_messages(
     tools: list[dict] | None = None,
     json_mode: bool = False,
     temperature: float = 0.1,
+    thinking: str | None = None,
 ) -> dict:
     """调用 Chat Completions，返回 assistant message（可能含 tool_calls）。"""
     _require_config()
@@ -41,6 +42,9 @@ def chat_messages(
         payload["tool_choice"] = "auto"
     if json_mode:
         payload["response_format"] = {"type": "json_object"}
+    # seed 系列是推理模型：默认会先输出一大段思考，实测把 3 秒的活拖到 70 秒
+    if thinking:
+        payload["thinking"] = {"type": thinking}
 
     try:
         with httpx.Client(timeout=settings.llm_timeout_seconds) as client:
@@ -58,11 +62,18 @@ def chat_messages(
         raise JudgeError(f"大模型调用失败：{exc}") from exc
 
 
-def chat_json(system_prompt: str, user_content: str | list[dict], *, model: str | None = None) -> dict:
+def chat_json(
+    system_prompt: str,
+    user_content: str | list[dict],
+    *,
+    model: str | None = None,
+    thinking: str | None = None,
+) -> dict:
     message = chat_messages(
         [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_content}],
         model=model,
         json_mode=True,
+        thinking=thinking,
     )
     raw = message.get("content") or "{}"
     try:
@@ -116,6 +127,7 @@ complete=false 时 score 给 0、grade=retry，corrections 写清楚漏了什么
 - 在 60 基础上，流畅（少停顿、不逐词蹦）且发音标准（无明显错音）→ 90 分，grade=good。
 - 在 90 基础上，重音、语调、语速、口音都接近母语 → 100 分，grade=perfect。
 - 出现漏词、错词、语法错误、中文意思错误 → 60 分以下，grade=retry，每个错误单独写进 corrections。
+- 必须先确认录音里有没有中文意思：完全没有说中文、或中文与目标意思不符 → corrections 记一条 meaning，总分不超过 55。
 - accuracy/fluency/pronunciation/prosody 四个分项各自 0-100，总分与它们整体表现一致，不要出现分项都很高但总分 40 的矛盾。
 只输出 JSON。"""
 
@@ -129,6 +141,7 @@ def evaluate_speech(target_text: str, audio_bytes: bytes, audio_format: str) -> 
             {"type": "input_audio", "input_audio": {"data": audio_b64, "format": audio_format}},
         ],
         model=settings.audio_model,
+        thinking="disabled",   # 打分不需要长思考，关掉后从 ~70s 降到 ~3s
     )
 
     def _int(key: str, default: int = 0) -> int:
