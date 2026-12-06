@@ -55,6 +55,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
               movie: msg.movie,
               every_minutes: msg.everyMinutes || 2,
               count: 40,
+              duration_seconds: msg.durationSeconds || null,
             }),
           }),
         });

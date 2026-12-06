@@ -2160,7 +2160,9 @@
     $("sub").textContent = "正在找字幕、挑句子…第一次要 1~2 分钟";
     $("idle").classList.remove("hidden");
     $("idle").textContent = "可以先继续看电影，选好句子会弹卡片";
-    const r = await send({ type: "GENERATE_PLAN", movie: name, everyMinutes: 2 });
+    const v = findVideo();
+    const duration = v && Number.isFinite(v.duration) ? Math.round(v.duration) : null;
+    const r = await send({ type: "GENERATE_PLAN", movie: name, everyMinutes: 2, durationSeconds: duration });
     state.generating = false;
     if (!r || !r.ok) {
       think(false);

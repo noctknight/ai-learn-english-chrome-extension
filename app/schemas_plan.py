@@ -12,6 +12,10 @@ class PlanGenerateRequest(BaseModel):
         None, ge=0.5, le=30,
         description="按固定时间间隔覆盖全片，如 2 表示每 2 分钟一句；设置后句数由影片时长决定",
     )
+    duration_seconds: int | None = Field(
+        None, ge=60, le=10_800,
+        description="当前播放视频的时长（秒），用于从多条字幕里挑时间轴对得上的那条",
+    )
     age_group: str = Field("kid", description="kid / adult")
     user_id: int | None = None
     enrich: bool = Field(True, description="是否为每句生成重点词")
@@ -248,5 +252,7 @@ class ReportOut(BaseModel):
     next_week: list[NextWeekDay] = []
     next_week_due: int = 0
     next_week_new: int = 0
+    new_per_day: int = 5              # 实际采用的每天新句预算
+    new_per_day_auto: bool = True     # True = 按最近速度自动算，False = 家长设定
     weak_words: list[WeakWord] = []
     note: str = ""

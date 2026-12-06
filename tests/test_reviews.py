@@ -167,3 +167,30 @@ def test_watched_pulse_survives_without_end():
     # 再报一次更小的值不回退
     again = client.post(f"/sessions/{session_id}/watched", json={"watched_ms": 60_000})
     assert again.json()["watched_ms"] == 20 * 60_000
+
+
+def test_report_uses_manual_new_per_day():
+    db = SessionLocal()
+    try:
+        user = User(external_id=f"newday-{datetime.now().timestamp()}", name="新句预算",
+                    english_level="beginner")
+        db.add(user)
+        db.commit()
+        uid = user.id
+    finally:
+        db.close()
+
+    assert client.get(f"/profiles/{uid}").json()["new_per_day"] is None
+    patched = client.patch(f"/profiles/{uid}", json={"new_per_day": 7})
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["new_per_day"] == 7
+
+    report = client.get(f"/profiles/{uid}/report?days=7").json()
+    assert report["new_per_day"] == 7
+    assert report["new_per_day_auto"] is False
+    assert all(d["new"] == 7 for d in report["next_week"])
+
+    # 0 = 交回自动
+    client.patch(f"/profiles/{uid}", json={"new_per_day": 0})
+    assert client.get(f"/profiles/{uid}").json()["new_per_day"] is None
+    assert client.get(f"/profiles/{uid}/report?days=7").json()["new_per_day_auto"] is True

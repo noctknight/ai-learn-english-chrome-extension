@@ -101,6 +101,12 @@
     <button id="reportBtn">生成周报</button>
     <button id="copyMd" class="ghost">复制 Markdown</button>
   </div>
+  <div class="row" style="margin-top:10px">
+    <label for="newPerDay" class="muted">每天新句</label>
+    <input id="newPerDay" type="number" min="0" max="30" step="1" style="width:80px" placeholder="自动">
+    <button id="saveNewPerDay" class="ghost">保存</button>
+    <span id="newPerDayHint" class="muted">0 或留空 = 按最近速度自动算</span>
+  </div>
   <div id="report" style="margin-top:12px"></div>
 
   <div id="msg"></div>

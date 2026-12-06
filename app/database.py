@@ -48,6 +48,7 @@ def ensure_sqlite_columns():
             for col, ddl in (
                 ("age", "ALTER TABLE users ADD COLUMN age INTEGER"),
                 ("english_level", "ALTER TABLE users ADD COLUMN english_level VARCHAR(16) DEFAULT 'beginner'"),
+                ("new_per_day", "ALTER TABLE users ADD COLUMN new_per_day INTEGER"),
             ):
                 if col not in cols:
                     conn.exec_driver_sql(ddl)

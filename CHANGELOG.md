@@ -6,7 +6,7 @@
 
 ### 版本
 
-- 插件 `manifest.json`：`0.1.0` → `0.4.0`（与后端 `recommended_extension_version` 对齐，有单测约束）。
+- 插件 `manifest.json`：`0.4.0` → `0.5.0`（与后端 `recommended_extension_version` 对齐，有单测约束）。
 
 ### 新增
 - 句子级记忆曲线（FSRS-lite）：`app/learning/fsrs.py` + `sentence_reviews` 表（`(user_id, english_norm)` 唯一）。每次跟读后按分数更新稳定度 / 难度 / 到期时间，通过与否都写；`/plans/next` 与 `/plans/{id}/start` 把到期句标成 `is_review`，插件显示淡紫「复习」徽标并改说「这句我们之前学过，还记得吗？」。
@@ -22,6 +22,9 @@
 - 字幕侦察 Agent（`subtitle-scout`）：主字幕源拿不到中英对照时，由方舟 Managed Agents 去公开字幕站找候选直链，后端自己下载校验；候选缓存 7 天。
 - 字幕下载支持 `.zip` / `.srt.gz`（只取压缩包里最大的 `.srt`），中文 SRT 兼容 GBK。
 - 中英分轨自动合并：只有中文轨和英文轨时按时间轴双指针对齐，写成 `<片名>_merged.srt`。
+- 每天新句预算改成可配：档案级 `users.new_per_day`（`PATCH /profiles/{id}` 改，`0` / null = 交回自动），设置页周报区块直接有「每天新句」输入框与保存按钮，改完下周复习计划立刻按新值排。
+- 字幕只有英文也能学：主字幕源没有中文时不再直接失败——挑最可信的英文字幕，中文释义在选句后由模型批量补（`llm.translate_lines`，40 句一批，失败批次跳过），trace 记 `english_only` / `translate`。
+- 按视频时长挑字幕：插件生成计划时把当前播放器的时长传成 `duration_seconds`，字幕按「实际时长最接近」排序；字幕比视频长（两集连播的字幕配 22 分钟单集）时只保留视频之内的 cue，时间轴不动，不会选出还没演到的句子。
 - 版本对齐：`GET /version` 返回后端版本、插件最低 / 推荐版本；插件进播放页先比对，落后到最低版本以下就全屏拦下并给 `chrome://extensions` 入口与三步操作说明，落后于推荐版本只在头部提示。
 - `scripts/create_subtitle_agent.py`；`setup.sh` / `setup.ps1` 增加 `--with-agent` / `--with-subtitle-agent` / `--with-agents`（PS：`-WithAgent` 等）。
 
@@ -44,7 +47,7 @@
 
 ### 变更
 - 下周复习计划从**明天**起排 7 天（`next_week[0]` 是明天），今天的逾期句统一并入第一格，不会因为「今天已过」而消失。
-- 新句预算不再写死：取近 14 天每天新学句数的平均值，clamp 到 3–10，无历史默认 5。
+- 新句预算不再写死：优先用家长在档案里设定的 `new_per_day`；没设定时取近 14 天每天新学句数的平均值，clamp 到 3–10，无历史默认 5。周报 `next_week` 与 `note` 文案会区分「家长设定 / 按最近速度自动算」。
 - `content.js` 的 `tick()` 在拖动进度条后按新位置重算「已放过去」，拖回去重看不再永久跳过句子。
 - e2e 增加「每次进片弹配置 / 时间窗 chip / 自动续播 / 到点收尾 / 再看 15 分钟」五条断言，假视频按 20 分钟窗口加长。
 - 第一个档案创建时自动认领 `user_id IS NULL` 的历史计划与会话，升级不掉进度。

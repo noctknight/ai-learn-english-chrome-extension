@@ -7,7 +7,7 @@ SQLite（`data/vocab.db`），SQLAlchemy 2.0。启动时 `Base.metadata.create_a
 | 表 | 说明 |
 |---|---|
 | `words` | 词条：`word`、`rank`（词频排名）、`phonetic`、`pos`、`meaning` |
-| `users` | 用户 / 学习者档案：`external_id`（唯一）、`name`（昵称）、`age`、`english_level`（`starter/beginner/elementary/intermediate`，默认 `beginner`） |
+| `users` | 用户 / 学习者档案：`external_id`（唯一）、`name`（昵称）、`age`、`english_level`（`starter/beginner/elementary/intermediate`，默认 `beginner`）、`new_per_day`（每天新句预算，null = 按最近学习速度自动算） |
 | `user_word_states` | 每个用户每个词的状态：`know_flag`、`last_seen_at`、SRS 调度字段（间隔、易度、到期） |
 | `review_logs` | 每次复习：`review_type`、结果、时间 |
 

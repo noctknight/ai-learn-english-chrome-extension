@@ -53,6 +53,8 @@ class User(Base):
     name: Mapped[str] = mapped_column(String(128), default="")          # 昵称，面板上显示
     age: Mapped[int | None] = mapped_column(Integer, nullable=True)
     english_level: Mapped[str] = mapped_column(String(16), default="beginner")  # starter/beginner/elementary/intermediate
+    # 每天新学几句；空 = 按最近 14 天的实际速度自动算（周报里可改）
+    new_per_day: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
     states: Mapped[list["UserWordState"]] = relationship(back_populates="user")

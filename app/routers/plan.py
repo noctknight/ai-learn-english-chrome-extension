@@ -72,6 +72,7 @@ def generate_plan(payload: PlanGenerateRequest, db: Session = Depends(get_db),
         result = run_plan_agent(
             payload.movie, count=payload.count, interval_minutes=payload.every_minutes,
             student=_student_hint(profile),
+            duration_ms=(payload.duration_seconds or 0) * 1000 or None,
         )
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"计划生成失败：{exc}") from exc

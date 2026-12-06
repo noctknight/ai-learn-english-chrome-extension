@@ -165,12 +165,14 @@ def search_titles(query: str, limit: int = 8) -> list[dict]:
 
 
 def list_subtitles(tmdb_id: int, kind: str = "movie", limit: int = 100,
-                   page: int = 1) -> list[SubtitleCandidate]:
+                   page: int = 1, language: str | None = None) -> list[SubtitleCandidate]:
     kind = normalize_kind(kind)
+    params = {"sort": "newest", "limit": limit, "page": page}
+    if language:
+        params["lang"] = language          # 服务端的语言过滤，否则前几页全是挪威语
     try:
         with _client() as c:
-            resp = c.get(f"/app/titles/{kind}/{tmdb_id}/subtitles",
-                         params={"sort": "newest", "limit": limit, "page": page})
+            resp = c.get(f"/app/titles/{kind}/{tmdb_id}/subtitles", params=params)
             resp.raise_for_status()
             data = resp.json()
     except httpx.HTTPError as exc:
@@ -436,6 +438,82 @@ def _merge_from_api(tmdb_id: int, kind: str, title_hint: str,
             reason["why"] = "主字幕源里这部剧没有英文字幕"
         elif normalize_kind(kind) == "tv":
             reason["why"] = "主字幕源里中文和英文不是同一集，无法对齐"
+    return None
+
+
+def rank_english(candidates: list[SubtitleCandidate],
+                 duration_ms: int | None = None) -> list[SubtitleCandidate]:
+    """挑英文字幕：知道当前视频多长就按时长最接近排，否则按「带集号 + 句数适中」。
+
+    字幕一条 cue 大约 2~3 秒，句数乘以 2.6 秒就是粗估时长——比「最新发布」靠谱得多：
+    《老友记》里既有单集也有两集连播的合辑，选错就是整段错位。
+    """
+    def estimate(c: SubtitleCandidate) -> float:
+        return c.cues * 2600
+
+    def key(c: SubtitleCandidate) -> tuple:
+        if duration_ms:
+            delta = abs(estimate(c) - duration_ms) / max(duration_ms, 1)
+            return (delta, 0 if episode_token(c.release_name) else 1)
+        # 没时长：优先带集号的单片，句数落在单集区间（150~900）更可信
+        single = 0 if 150 <= c.cues <= 900 else 1
+        return (single, 0 if episode_token(c.release_name) else 1, -c.cues)
+
+    return sorted(candidates, key=key)
+
+
+def fetch_english_timeline(tmdb_id: int, kind: str, title_hint: str = "subtitle",
+                          movie: str = "", duration_ms: int | None = None) -> tuple[Path, list[dict]] | None:
+    """没有中英对照时退一步：只要英文字幕，中文释义交给模型补。
+
+    剧集优先挑 release_name 里带集号的那条——整季打包的英文文件常常就是某一集，
+    没有集号也能用，但时间轴未必对得上当前画面。
+    """
+    candidates: list[SubtitleCandidate] = []
+    for page in (1, 2):
+        try:
+            batch = list_subtitles(tmdb_id, kind, limit=100, page=page, language="en")
+        except SubtitleError:
+            batch = []
+        if not batch:
+            break
+        candidates.extend(batch)
+        if len(candidates) >= 60:
+            break
+
+    en = rank_english([c for c in candidates if c.language == "en"], duration_ms)
+    # 最多试 3 条：时长对得上的才用，全对不上就退回第一条（宁可用，也别整部片没字幕）
+    for idx, cand in enumerate(en[:3]):
+        try:
+            path = download(cand, title_hint)
+            cues = parse_srt(path)
+        except SubtitleError:
+            continue
+        if not any(c.get("english") for c in cues):
+            continue
+        if duration_ms and cues:
+            got = cues[-1]["end_ms"]
+            if abs(got - duration_ms) > max(duration_ms * 0.08, 180_000) and idx < len(en[:3]) - 1:
+                continue        # 时长明显对不上，换下一条
+            # 字幕比视频长（如「S01E01-02 两集连播」的字幕配 22 分钟单集）：
+            # 视频之后的部分剪掉，时间轴不动，只是别再往后扫、别选出还没演到的句子。
+            cues = [c for c in cues if c["start_ms"] <= duration_ms + 5_000] or cues
+        return path, cues
+
+    if scout.enabled():
+        try:
+            for cand in scout.find_candidates(movie or title_hint, tmdb_id=tmdb_id):
+                if cand.get("lang") not in {"en"}:
+                    continue
+                try:
+                    path = download_from_url(cand["url"], title_hint)
+                except SubtitleError:
+                    continue
+                cues = parse_srt(path)
+                if any(c.get("english") for c in cues):
+                    return path, cues
+        except Exception:
+            return None
     return None
 
 

@@ -93,6 +93,39 @@ _LINE_SYSTEM = (
 )
 
 
+_TRANSLATE_SYSTEM = (
+    "你是字幕翻译。给你一批英文台词（来自影视剧字幕，可能是口语、俚语或断句不完整的半句），"
+    "逐条翻成自然、口语化的简体中文，面向中文母语的学习者。"
+    "严格输出 JSON：{\"items\":[{\"i\":序号,\"zh\":\"中文翻译\"}]}，序号必须与输入一致。"
+    "不要解释、不要加注音、不要合并或省略条目；某条实在不完整就按字面翻。"
+)
+
+
+def translate_lines(lines: list[str], batch: int = 40) -> dict[str, str]:
+    """成批翻译英文字幕，给「只有英文字幕」的片子补中文。
+
+    返回 {英文原文: 中文}；失败的批次跳过（计划里那句就留空，下次生成还能再补）。
+    """
+    out: dict[str, str] = {}
+    todo = [ln.strip() for ln in lines if ln and ln.strip()]
+    for start in range(0, len(todo), batch):
+        chunk = todo[start: start + batch]
+        numbered = "\n".join(f"{i + 1}. {ln}" for i, ln in enumerate(chunk))
+        try:
+            data = chat_json(_TRANSLATE_SYSTEM, numbered, model=settings.chat_model)
+        except JudgeError:
+            continue
+        for row in data.get("items") or []:
+            try:
+                idx = int(row.get("i"))
+            except (TypeError, ValueError):
+                continue
+            zh = (row.get("zh") or "").strip()
+            if 1 <= idx <= len(chunk) and zh:
+                out[chunk[idx - 1]] = zh
+    return out
+
+
 def analyze_line(line: str) -> dict:
     result = chat_json(_LINE_SYSTEM, line or "", model=settings.chat_model)
     return {"words": result.get("words", []), "sentences": result.get("sentences", [])}

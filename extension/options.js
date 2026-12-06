@@ -240,10 +240,40 @@ async function loadReport() {
     document.getElementById("report").innerHTML = '<div class="muted">读不到周报：先启动本地后端。</div>';
     return;
   }
-  renderReport(await resp.json());
+  const data = await resp.json();
+  const box = document.getElementById("newPerDay");
+  if (box) box.value = data.new_per_day_auto ? "" : String(data.new_per_day);
+  const hint = document.getElementById("newPerDayHint");
+  if (hint) {
+    hint.textContent = data.new_per_day_auto
+      ? `当前自动算：每天 ${data.new_per_day} 句（0 或留空 = 自动）`
+      : `当前家长设定：每天 ${data.new_per_day} 句（0 = 改回自动）`;
+  }
+  renderReport(data);
 }
 
 document.getElementById("reportBtn").addEventListener("click", () => { loadReport(); });
+
+// 「每天新句」既是页面配置，也是周报里的配置：写进档案，下次周报直接按它排
+document.getElementById("saveNewPerDay").addEventListener("click", async () => {
+  const target = activeId || (profiles[0] && profiles[0].id);
+  if (!target) { say("先建一个学习者", false); return; }
+  const raw = document.getElementById("newPerDay").value.trim();
+  const value = raw === "" ? 0 : Math.max(0, Math.min(30, Number(raw) || 0));
+  try {
+    const resp = await api(`/profiles/${target}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ new_per_day: value }),
+    });
+    if (!resp.ok) throw new Error("HTTP " + resp.status);
+    say(value ? `每天新句改成 ${value} 句` : "每天新句改回自动", true);
+    loadReport();
+    loadProfiles();
+  } catch (err) {
+    say("保存失败：" + String(err.message || err), false);
+  }
+});
 
 document.getElementById("copyMd").addEventListener("click", async () => {
   if (!lastReport) { say("先生成周报", false); return; }

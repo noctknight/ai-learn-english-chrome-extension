@@ -121,6 +121,7 @@ class StatsOut(BaseModel):
 class ProfileCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=24, description="昵称，面板上显示")
     age: int | None = Field(None, ge=3, le=99)
+    new_per_day: int | None = Field(None, ge=0, le=30, description="每天新学几句；0 或空 = 自动按最近速度算")
     english_level: str = Field(
         "beginner",
         pattern="^(starter|beginner|elementary|intermediate)$",
@@ -131,6 +132,7 @@ class ProfileCreate(BaseModel):
 class ProfileUpdate(BaseModel):
     name: str | None = Field(None, min_length=1, max_length=24)
     age: int | None = Field(None, ge=3, le=99)
+    new_per_day: int | None = Field(None, ge=0, le=30)
     english_level: str | None = Field(None, pattern="^(starter|beginner|elementary|intermediate)$")
 
 
@@ -140,6 +142,7 @@ class ProfileSummary(BaseModel):
     age: int | None
     english_level: str
     level_label: str
+    new_per_day: int | None = None
     plan_count: int
     created_at: datetime
 

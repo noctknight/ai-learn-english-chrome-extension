@@ -21,6 +21,8 @@ class PlanAgentState:
     timeline: list[dict] = field(default_factory=list)
     subtitle_path: str = ""
     selected: list[dict] = field(default_factory=list)
+    english_only: bool = False
+    video_duration_ms: int | None = None   # 当前画面的时长，用来挑时间轴对得上的字幕
     buckets: list[dict] = field(default_factory=list)
     trace: list[dict] = field(default_factory=list)
 
@@ -198,7 +200,7 @@ def bucket_candidates(
     exclude = exclude_start_ms or set()
     buckets: dict[int, dict] = {}
     for cue in timeline:
-        if not cue.get("english") or not cue.get("chinese"):
+        if not cue.get("english"):
             continue
         if cue["start_ms"] in exclude:
             continue
@@ -239,15 +241,32 @@ def _tool_load_subtitles(state: PlanAgentState, args: dict) -> dict:
             return {"error": "搜到的是剧集，这个 tmdb_id 是同名电影，时间轴对不上；"
                              "请用同一部剧的 tmdb_id，拿不到中文字幕就如实说明"}
 
-    path, timeline = sub.fetch_timeline(
-        int(args["tmdb_id"]), args.get("kind", "movie"),
-        title_hint=str(args["tmdb_id"]), movie=movie_name or "",
-    )
+    tmdb_id = int(args["tmdb_id"])
+    kind = args.get("kind", "movie")
+    english_only = False
+    try:
+        path, timeline = sub.fetch_timeline(
+            tmdb_id, kind, title_hint=str(tmdb_id), movie=movie_name or "",
+        )
+    except sub.SubtitleError as exc:
+        # 没有中英对照就退一步用英文字幕，中文释义由后面的 translate 补
+        got = sub.fetch_english_timeline(tmdb_id, kind, title_hint=str(tmdb_id),
+                                         movie=movie_name or "",
+                                         duration_ms=state.video_duration_ms)
+        if not got:
+            raise
+        path, timeline = got
+        english_only = True
+        state.trace.append({"step": "english_only", "action": "fetch_english_timeline",
+                            "observation": f"没有中英对照（{exc}），改用英文字幕"})
     state.timeline = timeline
     state.subtitle_path = str(path)
+    state.english_only = english_only
     return {
         "cue_count": len(timeline),
         "with_english": sum(1 for c in timeline if c["english"]),
+        "english_only": english_only,
+        "note": "只有英文字幕，中文释义会在选句后由模型补" if english_only else "",
         "sample": timeline[:3],
     }
 
@@ -324,6 +343,7 @@ def run_plan_agent(
     interval_minutes: float | None = None,
     max_steps: int = 16,
     student: dict | None = None,
+    duration_ms: int | None = None,
 ) -> dict:
     """执行 ReAct 循环，返回选句计划与推理轨迹。
 
@@ -331,7 +351,7 @@ def run_plan_agent(
     句数由影片时长决定，count 只作为兜底提示。
     """
     student_hint, word_lo, word_hi = _format_student(student)
-    state = PlanAgentState(word_range=(word_lo, word_hi))
+    state = PlanAgentState(word_range=(word_lo, word_hi), video_duration_ms=duration_ms)
     if interval_minutes:
         interval_hint = f"本次要求每 {interval_minutes:g} 分钟一句，覆盖全片"
         user_msg = (
@@ -402,6 +422,22 @@ def run_plan_agent(
             "action": "bucket_candidates",
             "observation": f"模型未定稿，使用分桶兜底 {len(state.selected)} 句",
         })
+
+    # 英文字幕：成批翻译补中文，计划卡片才有中文可显示
+    missing = [s for s in state.selected if not (s.get("chinese") or "").strip()]
+    if missing:
+        try:
+            zh = llm.translate_lines([s["english"] for s in missing])
+        except Exception:
+            zh = {}
+        filled = 0
+        for s in missing:
+            got = zh.get((s["english"] or "").strip())
+            if got:
+                s["chinese"] = got
+                filled += 1
+        state.trace.append({"step": "translate", "action": "translate_lines",
+                            "observation": f"英文字幕补中文 {filled}/{len(missing)} 句"})
 
     return {
         "selected": state.selected,

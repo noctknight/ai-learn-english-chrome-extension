@@ -26,13 +26,16 @@
   "count": 12,
   "age_group": "kid",
   "enrich": true,
+  "duration_seconds": 1320,
   "user_id": null
 }
 ```
 
 `every_minutes` 优先于 `count`：按固定间隔覆盖全片，句数由片长决定（100 分钟约 45–50 句）。返回 `plan_id / title / item_count / items`。
 
-片名不用自己洗：后端会逐级降级搜索（原串 → 去类型 / 年份 / 评分 → 再去「第 N 季 / 第 N 集」），`episode` / `series` 自动按 `tv` 取字幕。生成失败时 `detail` 会带真实原因，例如「这部片的字幕没拿到：主字幕源的字幕没有中英文对照」。
+`duration_seconds`（60–10800）是当前播放器里视频的时长，插件会自动带上。有它时字幕按「实际时长最接近」挑——同一部剧既有单集也有两集连播的合辑字幕，不传就会挑到 40 多分钟的那条，整段错位；字幕比视频长时只保留视频内的 cue（时间轴不变）。
+
+片名不用自己洗：后端会逐级降级搜索（原串 → 去类型 / 年份 / 评分 → 再去「第 N 季 / 第 N 集」），`episode` / `series` 自动按 `tv` 取字幕。只有英文字幕时不再报错，改为英文单语 + 选句后由模型补中文（trace 里 `english_only: true`、`translate: 英文字幕补中文 N/N 句`）。生成失败时 `detail` 会带真实原因，例如「这部片的字幕没拿到：主字幕源没有可用的 SRT」。
 
 ### `POST /plans/{plan_id}/start`
 
@@ -179,7 +182,8 @@
 | `PATCH` | `/profiles/{id}` | 改昵称 / 年龄 / 英语水平 |
 | `DELETE` | `/profiles/{id}` | 删档案，级联删该档案的计划、句子、会话、事件、记忆 |
 | `GET` | `/profiles/{id}/progress` | 该档案的学习进度（句数、均分、最近记录） |
-| `GET` | `/profiles/{id}/report?days=7` | 家长周报：近 N 天明细 + 记忆曲线统计 + **下周复习计划** |
+| `GET` | `/profiles/{id}/report?days=7` | 家长周报：近 N 天明细 + 记忆曲线统计 + **下周复习计划** + 每天新句预算 |
+| `PATCH` | `/profiles/{id}` | 改档案（`name` / `age` / `english_level` / `new_per_day`）；`new_per_day=0` 表示交回自动 |
 
 ```json
 // POST /profiles
@@ -194,6 +198,7 @@
 
 ```json
 { "profile_id": 1, "name": "襄襄", "days": 7, "start_date": "2026-11-30", "end_date": "2026-12-06",
+  "new_per_day": 6, "new_per_day_auto": false,
   "total_minutes": 96, "total_sessions": 6, "total_learned": 23, "total_passed": 19,
   "avg_score": 78.4, "active_days": 6,
   "due_now": 3, "tracked_sentences": 23, "avg_stability": 4.2,
@@ -246,8 +251,8 @@ curl -s http://127.0.0.1:8000/health
 
 ```bash
 curl -s http://127.0.0.1:8000/version
-# {"server_version":"0.4.0","min_extension_version":"0.4.0",
-#  "recommended_extension_version":"0.4.0","extensions_url":"chrome://extensions/"}
+# {"server_version":"0.5.0","min_extension_version":"0.4.0",
+#  "recommended_extension_version":"0.5.0","extensions_url":"chrome://extensions/"}
 ```
 
 | 字段 | 含义 |

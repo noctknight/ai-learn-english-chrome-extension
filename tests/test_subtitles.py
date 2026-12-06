@@ -75,3 +75,29 @@ def test_search_titles_retries_with_cleaned_names(monkeypatch):
     assert out[0]["tmdb_id"] == 1668
     # 原串 → 去类型年份 → 再去季集，逐级降级
     assert calls == ["老友记第一季-电视剧", "老友记第一季", "老友记"]
+
+
+def test_rank_english_prefers_matching_duration():
+    def c(i, cues, name):
+        return sub.SubtitleCandidate(id=i, language="en", release_name=name, cues=cues, download_url="")
+
+    # 22 分钟一集：789 句（约 34 分钟）的两集连播不该排第一
+    cands = [c(1, 789, "Friends 10x19-10x20"), c(2, 500, "friends.s01e01"), c(3, 1132, "Box Set")]
+    order = [x.id for x in sub.rank_english(cands, 22 * 60_000)]
+    assert order[0] == 2
+
+    # 不知道时长时：单集区间优先，整季打包的排最后
+    order2 = [x.id for x in sub.rank_english(cands, None)]
+    assert order2[-1] == 3
+
+
+def test_translate_lines_fills_batch(monkeypatch):
+    from app import llm
+
+    def fake_chat(system, content, **kw):
+        rows = content.splitlines()
+        return {"items": [{"i": i + 1, "zh": f"译{i + 1}"} for i in range(len(rows))]}
+
+    monkeypatch.setattr(llm, "chat_json", fake_chat)
+    assert llm.translate_lines(["a", "b"]) == {"a": "译1", "b": "译2"}
+    assert llm.translate_lines([]) == {}

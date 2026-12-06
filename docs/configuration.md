@@ -27,9 +27,9 @@ cp .env.example .env
 | `VOCAB_SUBTITLE_API_BASE` | `https://api.thesubtitledb.org` | 字幕公开 API |
 | `VOCAB_SUBTITLE_DIR` | `./subtitles` | 字幕缓存目录 |
 | `VOCAB_WORKER_ENABLED` | `true` | 学习事件异步落盘到 `data/events/` |
-| `VOCAB_APP_VERSION` | `0.4.0` | 后端版本，`/version` 与 OpenAPI 的 `version` 都用它 |
+| `VOCAB_APP_VERSION` | `0.5.0` | 后端版本，`/version` 与 OpenAPI 的 `version` 都用它 |
 | `VOCAB_MIN_EXTENSION_VERSION` | `0.4.0` | 插件低于它直接被拦（接口不兼容时的硬闸） |
-| `VOCAB_RECOMMENDED_EXTENSION_VERSION` | `0.4.0` | 插件低于它只软提示可更新；**必须等于 `extension/manifest.json` 的 `version`**，有单测盯着 |
+| `VOCAB_RECOMMENDED_EXTENSION_VERSION` | `0.5.0` | 插件低于它只软提示可更新；**必须等于 `extension/manifest.json` 的 `version`**，有单测盯着 |
 | `VOCAB_TTS_MODEL` / `VOCAB_TTS_VOICE` / `VOCAB_TTS_FORMAT` | `doubao-seed-tts` / `zh_female_vv_uranus_bigtts` / `mp3` | 预留字段；当前账号 `/audio/speech` 不可用，实际 TTS 在插件里用浏览器语音合成 |
 
 ## 模型分工

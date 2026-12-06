@@ -30,6 +30,7 @@ def _summary(db: Session, user: User) -> dict:
         "age": user.age,
         "english_level": user.english_level or "beginner",
         "level_label": LEVEL_LABELS.get(user.english_level or "beginner", "初级"),
+        "new_per_day": user.new_per_day,
         "plan_count": int(plan_count),
         "created_at": user.created_at,
     }
@@ -50,6 +51,7 @@ def create_profile(payload: ProfileCreate, db: Session = Depends(get_db)):
         name=payload.name.strip(),
         age=payload.age,
         english_level=payload.english_level,
+        new_per_day=payload.new_per_day or None,
     )
     db.add(user)
     db.flush()
@@ -87,6 +89,8 @@ def update_profile(profile_id: int, payload: ProfileUpdate, db: Session = Depend
         user.age = payload.age
     if payload.english_level is not None:
         user.english_level = payload.english_level
+    if "new_per_day" in payload.model_fields_set:
+        user.new_per_day = payload.new_per_day or None      # 0 = 交回自动
     db.commit()
     db.refresh(user)
     return _summary(db, user)
@@ -203,7 +207,10 @@ def profile_report(profile_id: int, days: int = 7, db: Session = Depends(get_db)
 
     total_scores = [m.score or 0 for m in memories]
     stat = reviews.stats(db, user.id, now)
-    week = reviews.next_week_plan(db, user.id, now, days=7)
+    # 家长在页面/周报里设的「每天新句」优先，没设就按最近 14 天的实际速度
+    auto_new = reviews._recent_new_per_day(db, user.id, now)
+    week = reviews.next_week_plan(db, user.id, now, days=7,
+                                  new_per_day=user.new_per_day or None)
 
     # 弱词口径：没念好的句子里的重点词——比「单词评分」粗，但确实能反映卡在哪
     weak: Counter = Counter()
@@ -237,7 +244,10 @@ def profile_report(profile_id: int, days: int = 7, db: Session = Depends(get_db)
         next_week=[NextWeekDay(**d) for d in week],
         next_week_due=sum(d["due"] for d in week),
         next_week_new=sum(d["new"] for d in week),
+        new_per_day=(user.new_per_day or auto_new),
+        new_per_day_auto=(user.new_per_day is None),
         weak_words=[WeakWord(word=w, count=c) for w, c in weak.most_common(8)],
-        note=("下周有 %d 句到期要复习，按每天 %d 句新内容排；复习量来自记忆曲线的到期日。"
-              % (sum(d["due"] for d in week), week[0]["new"] if week else 0)),
+        note=("下周有 %d 句到期要复习，按每天 %d 句新内容排（%s）；复习量来自记忆曲线的到期日。"
+              % (sum(d["due"] for d in week), week[0]["new"] if week else 0,
+                 "家长设定" if user.new_per_day else "按最近速度自动算")),
     )
