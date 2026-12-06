@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from .. import llm
 from ..agent.react import run_plan_agent
 from ..deps import current_profile
+from ..learning import reviews
 from ..learning.levels import get_brief
 from ..learning.profile import LEVELS, build_profile
 from ..database import get_db
@@ -207,13 +208,18 @@ def next_plan(title: str, force_new: bool = False, db: Session = Depends(get_db)
         raise HTTPException(status_code=404, detail="这部影片还没有学习计划，请先用 /plans/generate 生成")
 
     ordered = sorted(plan.items, key=lambda i: i.start_ms)
+    due_map = reviews.due_item_map(db, plan.user_id, ordered)
+    due_review = len(due_map)
     pending = [i for i in ordered if not i.done]
     if pending and not force_new:
+        note = f"上次还剩 {len(pending)} 句没学完，接着来"
+        if due_review:
+            note += f"；另外有 {due_review} 句到期该复习了"
         return NextPlanOut(
             mode="resume", plan_id=plan.id, title=plan.title,
             item_count=plan.item_count, profile=profile.to_dict(),
-            note=f"上次还剩 {len(pending)} 句没学完，接着来",
-            resume_ms=pending[0].start_ms, pending=len(pending),
+            note=note, resume_ms=pending[0].start_ms, pending=len(pending),
+            due_review=due_review, review_item_ids=sorted(due_map),
         )
 
     # 取时间轴（优先用已下载的字幕文件，避免重复下载）
@@ -247,7 +253,8 @@ def next_plan(title: str, force_new: bool = False, db: Session = Depends(get_db)
         return NextPlanOut(
             mode="exhausted", plan_id=plan.id, title=plan.title,
             item_count=0, profile=profile.to_dict(),
-            note="这部片可学的句子都学过了，换一部片或复习错题吧",
+            note="这部片可学的句子都学过了，换一部片，或者等复习到期再来",
+            due_review=due_review, review_item_ids=sorted(due_map),
         )
 
     focus_by_english = {i.english: i.focus_words for i in plan.items}

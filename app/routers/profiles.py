@@ -1,16 +1,21 @@
 """学习者档案：一台机器上多个小朋友各一份，学习计划和记录彼此隔离。"""
+import json
 import uuid
+from collections import Counter
+from datetime import datetime, time, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..database import get_db
+from ..learning import reviews
 from ..learning.profile import LEVEL_LABELS
 from ..models import (
     LearningMemory, LearningPlan, PlanItem, StudyEvent, StudySession, User,
 )
 from ..schemas import ProfileCreate, ProfileSummary, ProfileUpdate
+from ..schemas_plan import NextWeekDay, ReportDay, ReportOut, WeakWord
 
 router = APIRouter(prefix="/profiles", tags=["profiles"])
 
@@ -139,3 +144,100 @@ def profile_progress(profile_id: int, db: Session = Depends(get_db)):
             PlanItem.plan_id.in_(plan_ids), PlanItem.done.is_(True)
         ).scalar() or 0
     return {"plans": len(plans), "items": int(total), "done": int(done)}
+
+
+@router.get("/{profile_id}/report", response_model=ReportOut)
+def profile_report(profile_id: int, days: int = 7, db: Session = Depends(get_db)):
+    """家长周报：过去 N 天学了多少、平均分多少，以及按记忆曲线算出来的下周复习计划。
+
+    复习量来自 `sentence_reviews.due_at`：哪天到期就排到哪天，逾期统一算到第一天。
+    """
+    user = db.get(User, profile_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="档案不存在")
+    days = max(1, min(31, int(days)))
+    now = datetime.now()
+    start_day = (now - timedelta(days=days - 1)).date()
+    since = datetime.combine(start_day, time.min)
+
+    sessions = (
+        db.query(StudySession)
+        .filter(StudySession.user_id == user.id, StudySession.started_at >= since)
+        .all()
+    )
+    session_ids = [s.id for s in sessions]
+    memories = (
+        db.query(LearningMemory)
+        .filter(LearningMemory.session_id.in_(session_ids))
+        .all()
+        if session_ids else []
+    )
+
+    daily: dict[str, dict] = {}
+    for offset in range(days):
+        day = (start_day + timedelta(days=offset)).isoformat()
+        daily[day] = {"date": day, "sessions": 0, "watched_minutes": 0,
+                      "learned": 0, "passed": 0, "score_sum": 0}
+
+    for ses in sessions:
+        day = (ses.started_at or now).date().isoformat()
+        if day in daily:
+            daily[day]["sessions"] += 1
+            daily[day]["watched_minutes"] += round((ses.watched_ms or 0) / 60000)
+
+    for mem in memories:
+        day = (mem.created_at or now).date().isoformat()
+        if day in daily:
+            daily[day]["learned"] += 1
+            daily[day]["passed"] += 1 if mem.passed else 0
+            daily[day]["score_sum"] += mem.score or 0
+
+    rows = []
+    for day in sorted(daily):
+        d = daily[day]
+        rows.append(ReportDay(
+            date=d["date"], sessions=d["sessions"], watched_minutes=d["watched_minutes"],
+            learned=d["learned"], passed=d["passed"],
+            avg_score=round(d["score_sum"] / d["learned"], 1) if d["learned"] else 0.0,
+        ))
+
+    total_scores = [m.score or 0 for m in memories]
+    stat = reviews.stats(db, user.id, now)
+    week = reviews.next_week_plan(db, user.id, now, days=7)
+
+    # 弱词口径：没念好的句子里的重点词——比「单词评分」粗，但确实能反映卡在哪
+    weak: Counter = Counter()
+    for mem in memories:
+        if (mem.score or 0) >= 60:
+            continue
+        try:
+            for word in json.loads(mem.words_json or "[]"):
+                key = (word.get("word") or "").strip().lower()
+                if key:
+                    weak[key] += 1
+        except json.JSONDecodeError:
+            continue
+
+    return ReportOut(
+        profile_id=user.id,
+        name=user.name or f"学习者 {user.id}",
+        days=days,
+        start_date=start_day.isoformat(),
+        end_date=now.date().isoformat(),
+        total_minutes=sum(r.watched_minutes for r in rows),
+        total_sessions=len(sessions),
+        total_learned=len(memories),
+        total_passed=sum(1 for m in memories if m.passed),
+        avg_score=round(sum(total_scores) / len(total_scores), 1) if total_scores else 0.0,
+        active_days=sum(1 for r in rows if r.learned or r.sessions),
+        due_now=stat["due"],
+        tracked_sentences=stat["tracked"],
+        avg_stability=stat["avg_stability"],
+        daily=rows,
+        next_week=[NextWeekDay(**d) for d in week],
+        next_week_due=sum(d["due"] for d in week),
+        next_week_new=sum(d["new"] for d in week),
+        weak_words=[WeakWord(word=w, count=c) for w, c in weak.most_common(8)],
+        note=("下周有 %d 句到期要复习，按每天 %d 句新内容排；复习量来自记忆曲线的到期日。"
+              % (sum(d["due"] for d in week), week[0]["new"] if week else 0)),
+    )

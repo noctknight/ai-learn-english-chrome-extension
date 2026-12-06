@@ -226,3 +226,29 @@ class LearningMemory(Base):
     passed: Mapped[bool] = mapped_column(Boolean, default=False)
     study_ms: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), index=True)
+
+
+class SentenceReview(Base):
+    """句子级记忆状态（FSRS-lite）：每句台词一行，跨影片按归一化英文合并。
+
+    跟读通过不再是终点：`due_at` 到点后这句会在下次打开同一部片时被标成「复习」。
+    """
+
+    __tablename__ = "sentence_reviews"
+    __table_args__ = (UniqueConstraint("user_id", "english_norm", name="uq_user_sentence"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
+    english_norm: Mapped[str] = mapped_column(String(255), index=True)   # 归一化后的句子（匹配键）
+    english: Mapped[str] = mapped_column(String(512), default="")        # 原始英文
+    chinese: Mapped[str] = mapped_column(String(512), default="")
+    movie: Mapped[str] = mapped_column(String(128), default="")          # 最近一次在哪部片学的
+    plan_item_id: Mapped[int | None] = mapped_column(ForeignKey("plan_items.id"), nullable=True)
+
+    stability: Mapped[float] = mapped_column(Float, default=0.4)         # 记忆稳定度（天）
+    difficulty: Mapped[float] = mapped_column(Float, default=5.0)        # 难度（1–10）
+    reps: Mapped[int] = mapped_column(Integer, default=0)
+    lapses: Mapped[int] = mapped_column(Integer, default=0)
+    last_score: Mapped[int] = mapped_column(Integer, default=0)
+    last_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    due_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, index=True)

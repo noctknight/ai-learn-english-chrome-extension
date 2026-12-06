@@ -29,6 +29,7 @@ class PlanItemOut(BaseModel):
     best_score: int = 0
     attempts: int = 0
     done: bool = False
+    is_review: bool = False       # 这句到期待复习（面板上标「复习」而不是「新句」）
 
     model_config = {"from_attributes": True}
 
@@ -99,6 +100,8 @@ class NextPlanOut(BaseModel):
     note: str = ""
     resume_ms: int | None = None  # 上次学到哪（第一条没学完的句子起点），插件据此续播
     pending: int = 0              # 还有几句没学
+    due_review: int = 0           # 本片里到期待复习的句子数
+    review_item_ids: list[int] = []
 
 
 class SessionStartIn(BaseModel):
@@ -160,9 +163,90 @@ class WordAttemptResult(BaseModel):
     invalid_reason: str = ""
 
 
+class SessionWatchedIn(BaseModel):
+    """只看不结束也要报时长：到点收尾后关掉标签页，周报不能记成 0 分钟。"""
+    watched_ms: int = 0
+
+
+class SessionEndIn(BaseModel):
+    """结束会话时带上家长设定的观看时长，周报的「看了多久」才有真实口径。"""
+    watched_ms: int = 0
+
+
 class SessionEndOut(BaseModel):
     session_id: int
     watched_ms: int
     total_score: int
     passed_items: int
     ended_at: datetime
+
+
+class SummaryItem(BaseModel):
+    plan_item_id: int
+    english: str
+    chinese: str = ""
+    score: int = 0
+    passed: bool = False
+    start_ms: int = 0
+
+
+class SessionSummaryOut(BaseModel):
+    """收尾小结：今天这一段实际学了哪几句、各自多少分。"""
+
+    session_id: int
+    title: str = ""
+    minutes: int = 0
+    learned: int = 0
+    passed: int = 0
+    avg_score: float = 0.0
+    items: list[SummaryItem] = []
+    due_review: int = 0          # 该档案当前到期待复习的句子数
+    next_due: str | None = None  # 最近一次的到期日（ISO 日期）
+
+
+class ReportDay(BaseModel):
+    date: str
+    sessions: int = 0
+    watched_minutes: int = 0
+    learned: int = 0
+    passed: int = 0
+    avg_score: float = 0.0
+
+
+class NextWeekDay(BaseModel):
+    date: str
+    weekday: str = ""
+    due: int = 0
+    new: int = 0
+    total: int = 0
+    is_weekend: bool = False
+
+
+class WeakWord(BaseModel):
+    word: str
+    count: int = 0
+
+
+class ReportOut(BaseModel):
+    """家长周报：过去 N 天汇总 + 基于记忆曲线的下周复习计划。"""
+
+    profile_id: int | None = None
+    name: str = ""
+    days: int = 7
+    start_date: str
+    end_date: str
+    total_minutes: int = 0
+    total_sessions: int = 0
+    total_learned: int = 0
+    total_passed: int = 0
+    avg_score: float = 0.0
+    active_days: int = 0
+    due_now: int = 0
+    tracked_sentences: int = 0
+    avg_stability: float = 0.0
+    daily: list[ReportDay] = []
+    next_week: list[NextWeekDay] = []
+    next_week_due: int = 0
+    next_week_new: int = 0
+    weak_words: list[WeakWord] = []
+    note: str = ""

@@ -9,25 +9,27 @@ from .. import llm
 from ..agent import coach
 from ..database import get_db
 from ..deps import current_profile
-from ..learning import validity
+from ..learning import reviews, validity
 from ..learning.levels import get_brief
-from ..models import LearningMemory, LearningPlan, PlanItem, StudySession, User
+from ..models import (
+    LearningMemory, LearningPlan, PlanItem, SentenceReview, StudySession, User,
+)
 from ..schemas_plan import (
-    AttemptResult, PlanItemOut, SessionEndOut, SessionStartIn, SessionStartOut,
-    WordAttemptResult,
+    AttemptResult, PlanItemOut, SessionEndIn, SessionEndOut, SessionStartIn, SessionStartOut,
+    SessionSummaryOut, SessionWatchedIn, SummaryItem, WordAttemptResult,
 )
 from ..worker.local_worker import enqueue_study_event
 
 router = APIRouter(tags=["sessions"])
 
 
-def _item_out(item: PlanItem) -> PlanItemOut:
+def _item_out(item: PlanItem, is_review: bool = False) -> PlanItemOut:
     return PlanItemOut(
         id=item.id, seq=item.seq, start_ms=item.start_ms, end_ms=item.end_ms,
         english=item.english, chinese=item.chinese,
         focus_words=json.loads(item.focus_words or "[]"),
         reason=item.reason, best_score=item.best_score,
-        attempts=item.attempts, done=item.done,
+        attempts=item.attempts, done=item.done, is_review=is_review,
     )
 
 
@@ -77,11 +79,13 @@ def start_session(plan_id: int, user_id: int | None = None,
     db.commit()
     db.refresh(session)
 
+    due_map = reviews.due_item_map(db, plan.user_id, items)
+
     return SessionStartOut(
         session_id=session.id,
         plan_id=plan.id,
         title=plan.title,
-        items=[_item_out(i) for i in items],
+        items=[_item_out(i, is_review=i.id in due_map) for i in items],
         window_start_ms=start_ms,
         window_end_ms=end_ms,
         resume_item_id=resume_item.id if resume_item else None,
@@ -189,6 +193,11 @@ async def submit_attempt(
         corrections_json=json.dumps(verdict["corrections"], ensure_ascii=False),
         score=score, grade=grade, passed=passed, study_ms=max(0, study_ms),
     ))
+    plan = db.get(LearningPlan, item.plan_id)
+    reviews.record(
+        db, user_id=session.user_id, english=item.english, chinese=item.chinese,
+        movie=plan.title if plan else "", plan_item_id=item.id, score=score,
+    )
     db.commit()
 
     enqueue_study_event(
@@ -280,12 +289,71 @@ async def submit_word(
     )
 
 
+@router.get("/sessions/{session_id}/summary", response_model=SessionSummaryOut)
+def session_summary(session_id: int, db: Session = Depends(get_db)):
+    """收尾小结：今天这一段学了哪几句、各自多少分，顺便报一下到期待复习的量。"""
+    session = db.get(StudySession, session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="会话不存在")
+
+    rows = (
+        db.query(LearningMemory, PlanItem.start_ms)
+        .join(PlanItem, PlanItem.id == LearningMemory.plan_item_id)
+        .filter(LearningMemory.session_id == session_id)
+        .order_by(PlanItem.start_ms)
+        .all()
+    )
+    items = [
+        SummaryItem(
+            plan_item_id=mem.plan_item_id, english=mem.english, chinese=mem.chinese,
+            score=mem.score, passed=mem.passed, start_ms=start_ms or 0,
+        )
+        for mem, start_ms in rows
+    ]
+    scores = [i.score for i in items]
+    stat = reviews.stats(db, session.user_id)
+    plan = db.get(LearningPlan, session.plan_id)
+    latest = (
+        db.query(SentenceReview.due_at)
+        .filter(SentenceReview.user_id == session.user_id, SentenceReview.due_at.isnot(None))
+        .order_by(SentenceReview.due_at.asc())
+        .first()
+    )
+
+    return SessionSummaryOut(
+        session_id=session.id,
+        title=plan.title if plan else "",
+        minutes=round(session.watched_ms / 60000),
+        learned=len(items),
+        passed=sum(1 for i in items if i.passed),
+        avg_score=round(sum(scores) / len(scores), 1) if scores else 0.0,
+        items=items,
+        due_review=stat["due"],
+        next_due=latest[0].date().isoformat() if latest and latest[0] else None,
+    )
+
+
+@router.post("/sessions/{session_id}/watched")
+def record_watched(session_id: int, payload: SessionWatchedIn, db: Session = Depends(get_db)):
+    """记「今天陪着看了多久」，只增不减；到点收尾时先报一次，家长直接关页也不丢时长。"""
+    session = db.get(StudySession, session_id)
+    if not session:
+        return {"session_id": session_id, "watched_ms": 0}
+    session.watched_ms = max(session.watched_ms, max(0, int(payload.watched_ms)))
+    db.commit()
+    return {"session_id": session.id, "watched_ms": session.watched_ms}
+
+
 @router.post("/sessions/{session_id}/end", response_model=SessionEndOut)
-def end_session(session_id: int, db: Session = Depends(get_db)):
+def end_session(session_id: int, payload: SessionEndIn | None = Body(None),
+                db: Session = Depends(get_db)):
     session = db.get(StudySession, session_id)
     if not session:      # 会话已被清理：当作正常结束，不要在前端弹红字
         return SessionEndOut(session_id=session_id, watched_ms=0, total_score=0,
                              passed_items=0, ended_at=datetime.now())
+    # 跟读只累加几十秒，周报要的是「今天陪着看了多久」：取窗口时长与已累计的较大值
+    if payload is not None and payload.watched_ms > 0:
+        session.watched_ms = max(session.watched_ms, int(payload.watched_ms))
     session.ended_at = datetime.now()
     session.status = "ended"
 
