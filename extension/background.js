@@ -71,6 +71,13 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           }),
         }) });
       }
+      if (msg.type === "SUMMARY") {
+        return sendResponse({ ok: true, data: await apiFetch(`/sessions/${msg.sessionId}/summary`) });
+      }
+      if (msg.type === "REPORT") {
+        const q = new URLSearchParams({ days: String(msg.days || 7) });
+        return sendResponse({ ok: true, data: await apiFetch(`/profiles/${msg.profileId}/report?${q}`) });
+      }
       if (msg.type === "EXTEND_WINDOW") {
         return sendResponse({ ok: true, data: await apiFetch(`/sessions/${msg.sessionId}/window`, {
           method: "POST",
@@ -102,8 +109,25 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         form.append("audio", new Blob([bytes], { type: "audio/wav" }), "word.wav");
         return sendResponse({ ok: true, data: await apiFetch(`/sessions/${msg.sessionId}/word`, { method: "POST", body: form }) });
       }
+      if (msg.type === "WATCHED") {
+        return sendResponse({
+          ok: true,
+          data: await apiFetch(`/sessions/${msg.sessionId}/watched`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ watched_ms: msg.watchedMs || 0 }),
+          }),
+        });
+      }
       if (msg.type === "END_SESSION") {
-        return sendResponse({ ok: true, data: await apiFetch(`/sessions/${msg.sessionId}/end`, { method: "POST" }) });
+        return sendResponse({
+          ok: true,
+          data: await apiFetch(`/sessions/${msg.sessionId}/end`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ watched_ms: msg.watchedMs || 0 }),
+          }),
+        });
       }
       if (msg.type === "PROFILE_LIST") {
         return sendResponse({ ok: true, data: await apiFetch("/profiles") });

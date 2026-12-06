@@ -32,6 +32,18 @@
     #msg { margin-top: 10px; font-size: 13px; min-height: 20px; }
     .ok { color: #059669; } .err { color: #b91c1c; }
     .hint { margin-top: 8px; font-size: 12px; color: #6b7280; }
+    .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 6px 0 14px; }
+    .stat { border: 1px solid #e5e7eb; border-radius: 12px; padding: 10px 12px; }
+    .stat b { display: block; font-size: 20px; font-variant-numeric: tabular-nums; }
+    .stat span { color: #6b7280; font-size: 12px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: right; padding: 6px 8px; border-bottom: 1px solid #f1f5f9; }
+    th:first-child, td:first-child { text-align: left; }
+    thead th { color: #6b7280; font-weight: 600; font-size: 12px; }
+    tr.weekend td { color: #b45309; }
+    .subhead { margin: 18px 0 6px; font-weight: 600; font-size: 13.5px; }
+    .tagword { display: inline-block; margin: 0 6px 6px 0; padding: 2px 8px; border-radius: 999px;
+      background: #fef2f2; color: #b91c1c; font-size: 12px; }
   </style>
 </head>
 <body>
@@ -77,6 +89,19 @@
       <button id="cancelBtn" class="ghost">取消</button>
     </div>
   </div>
+
+  <h2>家长周报</h2>
+  <div class="muted">过去几天学了多久、学了几句，以及按记忆曲线（FSRS）算出来的下周复习量。</div>
+  <div class="row" style="margin-top:10px">
+    <select id="reportDays" style="width:auto">
+      <option value="7" selected>近 7 天</option>
+      <option value="14">近 14 天</option>
+      <option value="30">近 30 天</option>
+    </select>
+    <button id="reportBtn">生成周报</button>
+    <button id="copyMd" class="ghost">复制 Markdown</button>
+  </div>
+  <div id="report" style="margin-top:12px"></div>
 
   <div id="msg"></div>
 

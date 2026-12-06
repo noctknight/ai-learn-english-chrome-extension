@@ -27,6 +27,7 @@
     activeProfile: null,     // {id, name, level_label}
     resumeMs: null,          // 上次学到哪（/plans/next 返回）
     resumePending: 0,
+    dueReview: 0,            // 本片到期待复习的句数（/plans/next 返回）
     window: null,            // {start, end} 今天这一段的时间窗（影片毫秒）
     windowMinutes: 0,
     windowDone: false,
@@ -293,6 +294,17 @@
       .durGrid button.on { border-color: #3b82f6; background: rgba(59,130,246,.18); color: #fff; }
       .startLine { margin-top: 12px; font-size: 12.5px; color: #9ecbff; }
       .startLine b { color: #fff; font-weight: 700; }
+      .sumList { margin-top: 12px; max-height: 210px; overflow-y: auto;
+        border-top: 1px solid rgba(255,255,255,.08); }
+      .sumRow { display: flex; gap: 8px; align-items: baseline; padding: 7px 2px; cursor: pointer;
+        border-bottom: 1px solid rgba(255,255,255,.05); font-size: 12.5px; color: #cfe0f5; }
+      .sumRow:hover { color: #fff; background: rgba(90,150,255,.08); }
+      .sumRow .txt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .sumRow .sc { flex: none; font-variant-numeric: tabular-nums; font-weight: 700; }
+      .sumRow .sc.pass { color: #7ee2a8; }
+      .sumRow .sc.fail { color: #ffb3b3; }
+      .sumMeta { margin-top: 10px; font-size: 12px; color: #8fa4c4; }
+      .badges span.rev { background: #2a2340; color: #c9b6ff; border-color: rgba(160,130,255,.35); }
       .startHint { margin-top: 6px; font-size: 12px; color: #7f93b3; line-height: 1.5; }
       .who { font-size: 11.5px; padding: 2px 8px; border-radius: 999px; cursor: pointer;
         background: #1b2740; color: #9ecbff; border: 1px solid rgba(120,170,255,.18); }
@@ -412,6 +424,8 @@
       <div class="gateCard">
         <h3 id="endTitle">今天的份额看完了</h3>
         <p id="endHint"></p>
+        <div class="sumList" id="endList"></div>
+        <div class="sumMeta" id="endMeta"></div>
         <button class="gateSubmit" id="endMore">再看 15 分钟</button>
         <div class="gateFoot">
           <button id="endStop">今天不看了</button>
@@ -1054,6 +1068,7 @@
     const d = brief.data;
     state.briefs[item.id] = d;
     const badges = [];
+    if (item.is_review) badges.push('<span class="rev">复习</span>');
     if (d.cefr) badges.push(`<span>${escapeHtml(d.cefr)}</span>`);
     if (d.ielts) badges.push(`<span>雅思 ${escapeHtml(d.ielts)}</span>`);
     if ((d.gre_words || []).length) badges.push(`<span class="gre">GRE ${escapeHtml(d.gre_words.join(" / "))}</span>`);
@@ -1265,6 +1280,12 @@
 
     const alive = () => token === state.cycleToken && state.activeItem === item;
 
+    if (item.is_review) {
+      // 到期复习：先提醒一句「之前学过」，别让孩子以为是新句子
+      setStatus("这句我们之前学过…");
+      await sayZh("这句我们之前学过，还记得吗？");
+      if (!alive()) return;
+    }
     setStatus("暂停一下…");
     // 拆词结果可能还没回来，先等它，再进入单词阶段
     if (!state.briefs[item.id]) await loadBrief(item);
@@ -1979,10 +2000,12 @@
           b.classList.toggle("on", Number(b.dataset.min) === minutes);
         });
         const startMs = hasResume ? Number(info.resumeMs) : 0;
+        const due = Number(info.dueReview || 0);
+        const dueText = due ? ` 其中有 <b>${due}</b> 句到期该复习了。` : "";
         line.innerHTML = hasResume
-          ? `上次学到 <b>${fmtHms(startMs)}</b>，还剩 <b>${info.pending || 0}</b> 句。` +
+          ? `上次学到 <b>${fmtHms(startMs)}</b>，还剩 <b>${info.pending || 0}</b> 句。${dueText}` +
             `今天 ${minutes} 分钟，大约看到 <b>${fmtHms(startMs + minutes * 60000)}</b>`
-          : `这部片还没开始学，今天先看 <b>${minutes}</b> 分钟`;
+          : `这部片还没开始学，今天先看 <b>${minutes}</b> 分钟${dueText}`;
       };
       $("startWho").textContent = profile
         ? `当前学习者：${profile.name}${profile.level_label ? " · " + profile.level_label : ""}`
@@ -2016,12 +2039,47 @@
     });
   }
 
+  async function fetchSummary() {
+    if (!state.sessionId) return null;
+    try {
+      const r = await send({ type: "SUMMARY", sessionId: state.sessionId });
+      return r && r.ok ? r.data : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function paintSummary(sum) {
+    const list = $("endList");
+    const meta = $("endMeta");
+    if (!sum || !(sum.items || []).length) {
+      list.innerHTML = "";
+      meta.textContent = "";
+      return;
+    }
+    list.innerHTML = sum.items.map((it) => (
+      `<div class="sumRow" data-say="${escapeHtml(it.english)}">
+         <span class="txt">${escapeHtml(it.english)}</span>
+         <span class="sc ${it.passed ? "pass" : "fail"}">${it.score}</span>
+       </div>`
+    )).join("");
+    list.querySelectorAll(".sumRow").forEach((row) => {
+      row.addEventListener("click", () => { sayEn(row.dataset.say || ""); });
+    });
+    const bits = [`今天学了 ${sum.learned} 句，过了 ${sum.passed} 句，平均 ${sum.avg_score} 分。`];
+    if (sum.due_review) bits.push(`还有 ${sum.due_review} 句到期，下次进来会标「复习」。`);
+    meta.textContent = bits.join(" ");
+  }
+
   function openEndCard(info) {
     return new Promise((resolve) => {
       const gate = $("endGate");
+      const minutes = Number(info.minutes || 0) || (info.summary && info.summary.minutes) || 0;
+      const learned = info.summary ? info.summary.learned : info.learned;
       $("endHint").textContent =
-        `今天看了 ${info.minutes} 分钟，学到 ${info.learned} 句。` +
+        `今天看了 ${minutes} 分钟，学到 ${learned} 句。` +
         "休息一下效果更好，明天从这句往后接着看。";
+      paintSummary(info.summary);
       const close = (value) => {
         gate.classList.add("hidden");
         resolve(value);
@@ -2038,9 +2096,19 @@
     if (v) v.pause();
     if ($("shell").classList.contains("closed")) setCollapsed(false, false);
     await sayZh("今天的份额看完了。");
+    const summary = await fetchSummary();
+    try {
+      // 到点就先把这段时长记上：家长可能直接关标签页，不会点「今天不看了」
+      await send({
+        type: "WATCHED",
+        sessionId: state.sessionId,
+        watchedMs: (state.windowMinutes || 0) * 60_000,
+      });
+    } catch (e) { /* ignore */ }
     const choice = await openEndCard({
       minutes: state.windowMinutes || 0,
       learned: state.items.filter((i) => i.done).length,
+      summary,
     });
     if (choice === "more") {
       const r = await send({ type: "EXTEND_WINDOW", sessionId: state.sessionId, extraMinutes: 15 });
@@ -2056,7 +2124,13 @@
     }
     state.enabled = false;
     setStatus("今天到这里，明天接着看", true);
-    try { await send({ type: "END_SESSION", sessionId: state.sessionId }); } catch (e) { /* ignore */ }
+    try {
+      await send({
+        type: "END_SESSION",
+        sessionId: state.sessionId,
+        watchedMs: (state.windowMinutes || 0) * 60_000,
+      });
+    } catch (e) { /* ignore */ }
   }
 
   async function ensureProfile() {
@@ -2150,6 +2224,7 @@
         state.note = next.data.note || "";
         state.resumeMs = next.data.resume_ms == null ? null : Number(next.data.resume_ms);
         state.resumePending = Number(next.data.pending || 0);
+        state.dueReview = Number(next.data.due_review || 0);
         const whoChip = state.activeProfile
           ? `<span class="chip">${escapeHtml(state.activeProfile.name)}</span>` : "";
         $("sub").innerHTML =
@@ -2219,6 +2294,7 @@
       profile: state.activeProfile,
       resumeMs: state.resumeMs,
       pending: state.resumePending,
+      dueReview: state.dueReview,
       minutes: lastMinutes,
     });
     let decision = (await openStartCard(cardArgs())) || {};

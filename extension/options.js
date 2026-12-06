@@ -39,6 +39,7 @@ async function loadProfiles() {
   const stored = await chrome.storage.local.get({ profileId: 0 });
   activeId = Number(stored.profileId) || 0;
   render();
+  if (profiles.length) loadReport();     // 进设置页就把当前学习者的周报摆出来，别等家长去点
 }
 
 function render() {
@@ -157,4 +158,99 @@ chrome.storage.sync.get({ apiBase: DEFAULT_API }, ({ apiBase: saved }) => {
   apiBase = (saved || DEFAULT_API).replace(/\/$/, "");
   $("apiBase").value = apiBase;
   loadProfiles();
+});
+
+
+// ---------- 家长周报 ----------
+let lastReport = null;
+
+function reportMarkdown(r) {
+  const lines = [
+    `# ${r.name} 的学习周报（${r.start_date} ~ ${r.end_date}）`,
+    "",
+    `- 观看时长：${r.total_minutes} 分钟 / ${r.total_sessions} 段`,
+    `- 新学句子：${r.total_learned} 句（通过 ${r.total_passed} 句）`,
+    `- 平均分：${r.avg_score}`,
+    `- 活跃天数：${r.active_days} / ${r.days}`,
+    `- 记忆库：${r.tracked_sentences} 句，平均稳定度 ${r.avg_stability} 天，当前到期 ${r.due_now} 句`,
+    "",
+    "## 每日明细",
+    "",
+    "| 日期 | 时长(分) | 学习 | 通过 | 均分 |",
+    "|---|---|---|---|---|",
+    ...r.daily.map((d) => `| ${d.date} | ${d.watched_minutes} | ${d.learned} | ${d.passed} | ${d.avg_score} |`),
+    "",
+    "## 下周复习计划（按记忆曲线到期日）",
+    "",
+    "| 日期 | 星期 | 复习 | 新句 | 合计 |",
+    "|---|---|---|---|---|",
+    ...r.next_week.map((d) => `| ${d.date} | ${d.weekday} | ${d.due} | ${d.new} | ${d.total} |`),
+    "",
+    r.note,
+  ];
+  if (r.weak_words.length) {
+    lines.push("", "## 需要留意", "", r.weak_words.map((w) => `${w.word}×${w.count}`).join("、"));
+  }
+  return lines.join("\n");
+}
+
+function renderReport(r) {
+  lastReport = r;
+  const daily = r.daily.map((d) => `
+    <tr><td>${d.date.slice(5)}</td><td>${d.watched_minutes}</td>
+    <td>${d.learned}</td><td>${d.passed}</td><td>${d.avg_score}</td></tr>`).join("");
+  const week = r.next_week.map((d) => `
+    <tr class="${d.is_weekend ? "weekend" : ""}"><td>${d.date.slice(5)} 周${d.weekday}</td>
+    <td>${d.due}</td><td>${d.new}</td><td><b>${d.total}</b></td></tr>`).join("");
+  const weak = r.weak_words.length
+    ? r.weak_words.map((w) => `<span class="tagword">${escapeHtml(w.word)} ×${w.count}</span>`).join("")
+    : '<span class="muted">暂时没有反复卡住的词。</span>';
+
+  document.getElementById("report").innerHTML = `
+    <div class="stats">
+      <div class="stat"><b>${r.total_minutes}</b><span>分钟</span></div>
+      <div class="stat"><b>${r.total_learned}</b><span>新学句子</span></div>
+      <div class="stat"><b>${r.avg_score}</b><span>平均分</span></div>
+      <div class="stat"><b>${r.due_now}</b><span>到期待复习</span></div>
+    </div>
+    <div class="subhead">每日明细</div>
+    <table><thead><tr><th>日期</th><th>时长(分)</th><th>学习</th><th>通过</th><th>均分</th></tr></thead>
+      <tbody>${daily}</tbody></table>
+    <div class="subhead">下周复习计划（共 ${r.next_week_due} 句复习 + ${r.next_week_new} 句新内容）</div>
+    <table><thead><tr><th>日期</th><th>复习</th><th>新句</th><th>合计</th></tr></thead>
+      <tbody>${week}</tbody></table>
+    <div class="hint">${escapeHtml(r.note)} 复习量按 FSRS 到期日分桶，逾期统一算到第一天。</div>
+    <div class="subhead">需要留意</div><div>${weak}</div>`;
+}
+
+async function loadReport() {
+  const target = activeId || (profiles[0] && profiles[0].id);
+  if (!target) {
+    document.getElementById("report").innerHTML = '<div class="muted">先建一个学习者再看周报。</div>';
+    return;
+  }
+  const days = Number(document.getElementById("reportDays").value) || 7;
+  let resp;
+  try {
+    resp = await api(`/profiles/${target}/report?days=${days}`);
+  } catch (err) {
+    resp = null;
+  }
+  if (!resp || !resp.ok) {
+    document.getElementById("report").innerHTML = '<div class="muted">读不到周报：先启动本地后端。</div>';
+    return;
+  }
+  renderReport(await resp.json());
+}
+
+document.getElementById("reportBtn").addEventListener("click", () => { loadReport(); });
+
+document.getElementById("copyMd").addEventListener("click", async () => {
+  if (!lastReport) { say("先生成周报", false); return; }
+  try {
+    await navigator.clipboard.writeText(reportMarkdown(lastReport));
+    say("周报已复制为 Markdown");
+  } catch (err) {
+    say("复制失败：" + String(err.message || err), false);
+  }
 });
