@@ -27,6 +27,48 @@ class SubtitleError(RuntimeError):
     pass
 
 
+# 站点标题里的噪声：类型标签、画质、评分、年份、导航词，搜片前先剥掉
+_NOISE = re.compile(
+    r"(电视剧|电视连续剧|连续剧|剧集|综艺|动漫|动画|纪录片|电影|正片|预告|花絮|"
+    r"高清|超清|蓝光|1080[Pp]|720[Pp]|4[Kk]|HDR|国语|粤语|中字|中文字幕|双语字幕|"
+    r"在线观看|免费观看|速看|详情|豆瓣高分|豆瓣|更新至\S*|全\d+集)"
+)
+_YEAR = re.compile(r"[（(\[【]?\s*(19|20)\d{2}\s*[)）\]】]?")
+_RATING = re.compile(r"\d+(\.\d+)?\s*分")
+_SEASON = re.compile(r"第\s*[0-9一二三四五六七八九十]+\s*[季部]")
+_EPISODE = re.compile(r"第\s*[0-9一二三四五六七八九十]+\s*集")
+_SEP = re.compile(r"[\s\-_·•/|,，、]+")
+
+
+def clean_title(query: str, drop_episode: bool = True) -> str:
+    """把「老友记第一季-电视剧 1994/豆瓣高分」洗成能搜的「老友记」。
+
+    站点标题里混着类型、年份、评分和导航文字，字幕源的搜索是按词匹配的，
+    带这些后缀会直接 0 结果，所以先剥掉再搜；剧集名里的「第一季/第 3 集」也去掉。
+    """
+    text = (query or "").strip()
+    if not text:
+        return ""
+    text = text.splitlines()[0]
+    text = re.sub(r"[（(【\[].*?[)）】\]]", " ", text)
+    text = _NOISE.sub(" ", text)
+    text = _YEAR.sub(" ", text)
+    text = _RATING.sub(" ", text)
+    if drop_episode:
+        text = _EPISODE.sub(" ", text)
+        text = _SEASON.sub(" ", text)
+    text = _SEP.sub(" ", text).strip()
+    return text[:60]
+
+
+def normalize_kind(kind: str | None) -> str:
+    """字幕源的路径只认 movie / tv；搜索结果的 episode、series 都归到 tv。"""
+    k = (kind or "movie").strip().lower()
+    if k in {"episode", "episodes", "series", "tv", "tvshow", "tv_series", "show"}:
+        return "tv"
+    return "movie"
+
+
 @dataclass
 class SubtitleCandidate:
     id: int
@@ -41,15 +83,73 @@ def _client() -> httpx.Client:
                         headers={"User-Agent": "ai-learn-english-chrome-extension/0.3"})
 
 
+_EP_TOKEN = re.compile(r"(?:[Ss](\d{1,2})[Ee](\d{1,3})|(\d{1,2})[xX](\d{1,3}))")
+
+
+def episode_token(name: str) -> str:
+    """从发布名里抽 SxxEyy / NxNN，用来判断中英两条是不是同一集。"""
+    m = _EP_TOKEN.search(name or "")
+    if not m:
+        return ""
+    s_num = m.group(1) or m.group(3)
+    e_num = m.group(2) or m.group(4)
+    return f"S{int(s_num):02d}E{int(e_num):02d}"
+
+
+def pick_single_pair(candidates: list[SubtitleCandidate],
+                     same_episode: bool = False) -> tuple[SubtitleCandidate, SubtitleCandidate] | None:
+    """主源没有双语文件时，挑一条中文 + 一条英文回去按时间轴合并。
+
+    剧集必须同一集（SxxEyy 一致），否则字幕和画面根本对不上；电影不限制。
+    """
+    zh = [c for c in candidates if c.language in {"zh", "zt", "ze"}]
+    en = [c for c in candidates if c.language == "en"]
+    if not zh or not en:
+        return None
+    if not same_episode:
+        return zh[0], en[0]
+    by_token: dict[str, list[SubtitleCandidate]] = {}
+    for c in en:
+        token = episode_token(c.release_name)
+        if token:
+            by_token.setdefault(token, []).append(c)
+    for z in zh:
+        token = episode_token(z.release_name)
+        if token and token in by_token:
+            return z, by_token[token][0]
+    return None
+
+
 def search_titles(query: str, limit: int = 8) -> list[dict]:
-    """按片名搜索影片，返回 tmdb_id 等元信息。"""
-    try:
-        with _client() as c:
-            resp = c.get("/app/search", params={"q": query})
-            resp.raise_for_status()
-            data = resp.json()
-    except httpx.HTTPError as exc:
-        raise SubtitleError(f"字幕搜索失败：{exc}") from exc
+    """按片名搜索影片，返回 tmdb_id 等元信息。
+
+    逐级降级查询：原串 → 去噪声（年份 / 类型 / 评分）→ 再去季集。
+    「老友记第一季-电视剧」直接搜是 0 条，但「老友记」有；不降级就等于找不到片子。
+    """
+    variants: list[str] = []
+    for cand in (query, clean_title(query, drop_episode=False), clean_title(query)):
+        c = (cand or "").strip()
+        if c and c not in variants:
+            variants.append(c)
+
+    data = None
+    last_exc: httpx.HTTPError | None = None
+    for q in variants:
+        try:
+            with _client() as c:
+                resp = c.get("/app/search", params={"q": q})
+                resp.raise_for_status()
+                got = resp.json()
+        except httpx.HTTPError as exc:
+            last_exc = exc
+            continue
+        if got.get("results"):
+            data = got
+            break
+    if data is None:
+        if last_exc is not None:
+            raise SubtitleError(f"字幕搜索失败：{last_exc}") from last_exc
+        return []
 
     out = []
     for r in data.get("results", [])[:limit]:
@@ -64,11 +164,13 @@ def search_titles(query: str, limit: int = 8) -> list[dict]:
     return out
 
 
-def list_subtitles(tmdb_id: int, kind: str = "movie", limit: int = 100) -> list[SubtitleCandidate]:
+def list_subtitles(tmdb_id: int, kind: str = "movie", limit: int = 100,
+                   page: int = 1) -> list[SubtitleCandidate]:
+    kind = normalize_kind(kind)
     try:
         with _client() as c:
             resp = c.get(f"/app/titles/{kind}/{tmdb_id}/subtitles",
-                         params={"sort": "newest", "limit": limit})
+                         params={"sort": "newest", "limit": limit, "page": page})
             resp.raise_for_status()
             data = resp.json()
     except httpx.HTTPError as exc:
@@ -299,6 +401,44 @@ def download_from_url(url: str, title_hint: str = "subtitle") -> Path:
     return path
 
 
+def _merge_from_api(tmdb_id: int, kind: str, title_hint: str,
+                    reason: dict | None = None) -> tuple[Path, list[dict]] | None:
+    """在主字幕源里翻几页，找中英各一条合成对照；剧集要求同一集。"""
+    candidates: list[SubtitleCandidate] = []
+    for page in (1, 2, 3):
+        try:
+            batch = list_subtitles(tmdb_id, kind, limit=100, page=page)
+        except SubtitleError:
+            break
+        if not batch:
+            break
+        candidates.extend(batch)
+        mains = pick_single_pair(candidates, same_episode=normalize_kind(kind) == "tv")
+        if mains:
+            zh_c, en_c = mains
+            try:
+                zh_path = download(zh_c, f"{title_hint}_zh")
+                en_path = download(en_c, f"{title_hint}_en")
+            except SubtitleError:
+                continue
+            merged = merge_cues(parse_srt(zh_path), parse_srt(en_path))
+            if _looks_bilingual(merged):
+                stem = re.sub(r"[^\w\-]+", "_", title_hint or str(tmdb_id))[:50]
+                out = Path(settings.subtitle_dir) / (stem + "_merged.srt")
+                write_srt(merged, out)
+                return out, merged
+    if reason is not None:
+        has_zh = any(c.language in {"zh", "zt", "ze"} for c in candidates)
+        has_en = any(c.language == "en" for c in candidates)
+        if not has_zh:
+            reason["why"] = "主字幕源里这部剧没有中文字幕（只有英文或其他语言）"
+        elif not has_en:
+            reason["why"] = "主字幕源里这部剧没有英文字幕"
+        elif normalize_kind(kind) == "tv":
+            reason["why"] = "主字幕源里中文和英文不是同一集，无法对齐"
+    return None
+
+
 def fetch_timeline(tmdb_id: int, kind: str = "movie", title_hint: str = "subtitle",
                    movie: str = "") -> tuple[Path, list[dict]]:
     """先走主字幕源；拿不到中英对照时，交给字幕 Agent 找候选直链再下载。"""
@@ -317,6 +457,18 @@ def fetch_timeline(tmdb_id: int, kind: str = "movie", title_hint: str = "subtitl
                 api_error = SubtitleError("主字幕源的字幕没有中英文对照")
         except SubtitleError as exc:
             api_error = exc
+
+        # 主源经常是「中文一条、英文一条」而不是双语文件：同集配对后按时间轴合并
+        if api_error is not None:
+            why: dict = {}
+            try:
+                merged = _merge_from_api(tmdb_id, kind, title_hint, why)
+            except Exception:
+                merged = None
+            if merged:
+                return merged
+            if why.get("why"):
+                api_error = SubtitleError(why["why"])
 
     last_error: SubtitleError = api_error or SubtitleError("未找到可用字幕")
     name = movie or title_hint
@@ -351,4 +503,7 @@ def fetch_timeline(tmdb_id: int, kind: str = "movie", title_hint: str = "subtitl
                 return out, merged
             last_error = SubtitleError("中英字幕版本对不上，无法合并")
 
+    # 把两段原因都说清楚：主源是「没有双语」还是「没有中文」，字幕 Agent 又补了什么
+    if api_error and last_error and str(last_error) != str(api_error):
+        raise SubtitleError(f"{api_error}；{last_error}")
     raise SubtitleError(str(last_error))

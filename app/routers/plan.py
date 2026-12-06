@@ -21,6 +21,25 @@ from ..schemas_plan import (
 router = APIRouter(prefix="/plans", tags=["plans"])
 
 
+def _failure_reason(trace: list[dict]) -> str:
+    """把 agent 踩到的真实原因捞出来给用户看，别只说「没选出句子」。"""
+    import json as _json
+
+    reasons: list[str] = []
+    for step in trace or []:
+        obs = step.get("observation")
+        if isinstance(obs, str) and '"error"' in obs:
+            try:
+                detail = _json.loads(obs).get("error")
+            except Exception:
+                detail = None
+            if detail and detail not in reasons:
+                reasons.append(detail)
+    if reasons:
+        return "这部片的字幕没拿到：" + "；".join(reasons[:2]) + "。换部有中英对照的片，或把 SRT 放到 subtitles/ 目录"
+    return "Agent 未能选出可用句子，请换个片名重试"
+
+
 def _enrich(line: str) -> list[dict]:
     try:
         return llm.analyze_line(line)["words"]
@@ -58,7 +77,7 @@ def generate_plan(payload: PlanGenerateRequest, db: Session = Depends(get_db),
         raise HTTPException(status_code=502, detail=f"计划生成失败：{exc}") from exc
 
     if not result["selected"]:
-        raise HTTPException(status_code=422, detail="Agent 未能选出可用句子，请换个片名重试")
+        raise HTTPException(status_code=422, detail=_failure_reason(result["trace"]))
 
     movie = result.get("movie") or {}
     title = movie.get("name") or payload.movie

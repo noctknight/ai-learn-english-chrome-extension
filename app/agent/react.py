@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from .. import llm
 from ..config import settings
 from ..subtitles import service as sub
+from ..subtitles.service import normalize_kind
 
 
 @dataclass
@@ -229,7 +230,15 @@ def _tool_search_movie(state: PlanAgentState, args: dict) -> dict:
 
 
 def _tool_load_subtitles(state: PlanAgentState, args: dict) -> dict:
-    movie_name = (state.movie or {}).get("name") if isinstance(state.movie, dict) else ""
+    base = state.movie if isinstance(state.movie, dict) else {}
+    movie_name = base.get("name") or ""
+    # 剧集别拿同名电影的 tmdb_id 顶替：老友记 第一季 和《老友记重聚特辑》是两部东西，
+    # 时间轴对不上，会让孩子跟着错误的字幕念。
+    if base and normalize_kind(base.get("kind")) == "tv" and normalize_kind(args.get("kind")) == "movie":
+        if str(args.get("tmdb_id")) != str(base.get("tmdb_id")):
+            return {"error": "搜到的是剧集，这个 tmdb_id 是同名电影，时间轴对不上；"
+                             "请用同一部剧的 tmdb_id，拿不到中文字幕就如实说明"}
+
     path, timeline = sub.fetch_timeline(
         int(args["tmdb_id"]), args.get("kind", "movie"),
         title_hint=str(args["tmdb_id"]), movie=movie_name or "",
