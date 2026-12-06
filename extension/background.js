@@ -45,6 +45,20 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         const q = new URLSearchParams({ title: msg.title });
         return sendResponse({ ok: true, data: await apiFetch(`/plans/match?${q}`) });
       }
+      if (msg.type === "GENERATE_PLAN") {
+        return sendResponse({
+          ok: true,
+          data: await apiFetch("/plans/generate", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              movie: msg.movie,
+              every_minutes: msg.everyMinutes || 2,
+              count: 40,
+            }),
+          }),
+        });
+      }
       if (msg.type === "NEXT_PLAN") {
         const q = new URLSearchParams({ title: msg.title });
         return sendResponse({ ok: true, data: await apiFetch(`/plans/next?${q}`) });

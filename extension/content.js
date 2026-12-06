@@ -32,6 +32,7 @@
     windowMinutes: 0,
     windowDone: false,
     gateCanceled: false,     // 用户在选人卡片上点了「先不选 / 今天先不学」
+    generating: false,       // 正在生成学习计划（第一次进新片）
     version: null,           // {mine, min, rec, server, blocked, outdated, behindServer}
   };
 
@@ -53,8 +54,18 @@
     return t.trim();
   }
 
+  // 平台页面的 og:title / h1 常常把「片名 + 类型 + 年份 + 评分 + 导航」拼成一坨，
+  // 直接当片名去搜一定是 0 结果，先把噪声行剥掉再交给后端。
+  const NOISE_LINE = /^(电视剧|电视连续剧|连续剧|剧集|电影|综艺|动漫|动画|纪录片|预告|花絮|正片|详情|速看|简介|评论|选集|相关推荐|搜索历史|热搜|登录|开通会员|VIP|高清|超清|蓝光|\d+(\.\d+)?\s*分?|\d{4}年?|\d{4}\/.*)$/;
+
   function cleanCandidate(raw) {
-    let t = titleCase(raw);
+    let t = String(raw || "");
+    const lines = t.split(/[\r\n]+/).map((x) => x.trim()).filter(Boolean);
+    if (lines.length > 1) {
+      const kept = lines.filter((x) => !NOISE_LINE.test(x) && !/^\d+(\.\d+)?\s*分?$/.test(x));
+      t = kept[0] || lines[0];
+    }
+    t = titleCase(t);
     if (!t) return "";
     t = t.replace(/爱奇艺|iQIYI|腾讯视频|优酷|芒果TV/gi, "");
     t = t.replace(/^[\s:：·\-–—|]+|[\s:：·\-–—|]+$/g, "").trim();
@@ -750,7 +761,7 @@
   }
 
   shadow.addEventListener("click", (e) => {
-    const el = e.target && e.target.closest && e.target.closest("[data-retry],[data-reload],[data-setup],[data-ext]");
+    const el = e.target && e.target.closest && e.target.closest("[data-retry],[data-reload],[data-setup],[data-ext],[data-generate]");
     if (!el) return;
     if (el.dataset.ext) {                             // 「插件可更新」chip
       openExtensionsPage();
@@ -763,6 +774,13 @@
       return;
     }
     if (el.dataset.reload) { init(); return; }        // 刷新键：重读片名、重新匹配
+    if (el.dataset.generate) {                        // 没生成过这部片：现场生成一份计划
+      const box = $("titleFix");
+      const name = ((box && box.value) || state.title || "").trim();
+      if (!name) { setStatus("先在输入框里写片名，例如 疯狂动物城", true); return; }
+      generatePlan(name);
+      return;
+    }
     const input = shadow.getElementById("titleFix");
     const v = input && input.value.trim();
     if (v) init(v);
@@ -2133,6 +2151,32 @@
     } catch (e) { /* ignore */ }
   }
 
+  // 没生成过这部片：现场调 ReAct agent（搜片 → 找字幕 → 选句），比等用户自己跑 CLI 现实。
+  async function generatePlan(name) {
+    if (state.generating) return;
+    state.generating = true;
+    think(true);
+    $("title").textContent = name;
+    $("sub").textContent = "正在找字幕、挑句子…第一次要 1~2 分钟";
+    $("idle").classList.remove("hidden");
+    $("idle").textContent = "可以先继续看电影，选好句子会弹卡片";
+    const r = await send({ type: "GENERATE_PLAN", movie: name, everyMinutes: 2 });
+    state.generating = false;
+    if (!r || !r.ok) {
+      think(false);
+      const why = (r && r.error) || "未知错误";
+      $("sub").textContent = "没生成出来";
+      $("idle").innerHTML =
+        `后端说：${escapeHtml(why)}` +
+        `<div class="fixRow"><button class="primary" data-generate="1">再试一次</button></div>` +
+        '<div class="muted">如果提示没有中英对照，多半是字幕源只有单语；换部片或自己放一份中英 SRT 到项目 subtitles/ 目录。</div>';
+      return;
+    }
+    const items = (r.data && r.data.item_count) || (r.data && r.data.items && r.data.items.length) || 0;
+    $("sub").textContent = `计划生成好了：${items} 句`;
+    init(name);     // 重新走一遍匹配 + 选人 / 时长卡片
+  }
+
   async function ensureProfile() {
     const profiles = await fetchProfiles();
     if (profiles === null) return null;          // 后端不可用，交给后面的离线提示
@@ -2194,6 +2238,7 @@
     const candidates = override ? [override] : titleCandidates();
     let title = candidates[0] || "";
     host.dataset.titles = JSON.stringify(candidates);   // 排查用：看实际识别到哪些候选
+    state.title = title;                                // 生成计划时默认用识别到的片名
     $("sub").textContent = "正在读取你的学习记录…";
     const slowHint = setTimeout(() => {
       $("sub").textContent = "还在匹配计划，新片要现场生成，最多约 1 分钟…";
@@ -2276,7 +2321,9 @@
         $("idle").innerHTML =
           `识别到的片名是「${escapeHtml(title || "空")}」，可以改成正确片名重试：` +
           `<div class="fixRow"><input id="titleFix" placeholder="例如 疯狂动物城" value="">` +
-          `<button class="primary" data-retry="1">重新匹配</button></div>` + reload;
+          `<button class="primary" data-retry="1">重新匹配</button></div>` +
+          `<div class="fixRow"><button class="primary" data-generate="1">生成学习计划</button>` +
+          `<span class="muted">第一次要 1~2 分钟，会去字幕站找中英对照</span></div>` + reload;
       }
       return;
     }
