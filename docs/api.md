@@ -32,6 +32,8 @@
 
 `every_minutes` 优先于 `count`：按固定间隔覆盖全片，句数由片长决定（100 分钟约 45–50 句）。返回 `plan_id / title / item_count / items`。
 
+片名不用自己洗：后端会逐级降级搜索（原串 → 去类型 / 年份 / 评分 → 再去「第 N 季 / 第 N 集」），`episode` / `series` 自动按 `tv` 取字幕。生成失败时 `detail` 会带真实原因，例如「这部片的字幕没拿到：主字幕源的字幕没有中英文对照」。
+
 ### `POST /plans/{plan_id}/start`
 
 ```json
