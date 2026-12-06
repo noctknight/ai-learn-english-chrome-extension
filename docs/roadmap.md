@@ -53,8 +53,8 @@
 ### 后续
 
 - [ ] 时长选项支持自定义（家长填 25 分钟这种）
-- [ ] 今天的累计时长算进 `/learning/today`，家长能看「本周看了几段、共多久」
-- [ ] 到点收尾时给一份「今天学了哪几句」的小结，可朗读
+- [x] 今天的累计时长算进 `/learning/today`，家长能看「本周看了几段、共多久」（周报的 `daily[].watched_minutes`；到点收尾时 `POST /sessions/{id}/watched` 落库）
+- [x] 到点收尾时给一份「今天学了哪几句」的小结，可朗读（`GET /sessions/{id}/summary` + 收尾卡清单，点行重听）
 - [ ] 跨天自动清空窗口（现在窗口挂在会话上，第二天新会话自动重新算）
 
 ---
@@ -123,9 +123,19 @@
 
 ---
 
-## M2 · 记忆曲线驱动排课（P1）
+## M2 · 记忆曲线驱动排课（第一步已交付，P1）
 
 现状：`plan_items.done` 只是布尔值，学完就再也不出现；`user_word_states`（SRS）建好了但**没接进电影流程**。结果就是「学过就忘」，且计划只按时间轴均匀铺，不按遗忘风险。
+
+### 已交付（句子级第一步）
+
+- **`app/learning/fsrs.py`**：FSRS-lite 纯函数——`grade_of` 把分数分四档，首次 good 1 天、easy 2 天、hard 0.8 天、again 0.4 天；后续成功按 `stability × (1 + 0.8 × ease)` 拉长（难度越低 bonus 越大），失败 `stability × 0.3`、`difficulty +0.8`、`lapses +1`；`normalize()` 做跨影片的句子指纹（小写、去标点、压空格）。
+- **`sentence_reviews` 表**：`(user_id, english_norm)` 唯一，通过与否都写（答错正是排期输入）；`create_all` 自动建表，老库重启即补。
+- **回写**：`POST /sessions/{id}/attempt` 落 `learning_memories` 之后同步更新记忆状态。
+- **排课**：`/plans/next` 与 `/plans/{id}/start` 用到期句映射回当前片里的同一句，标 `is_review`；`due_review` / `review_item_ids` 给插件显示「其中有 N 句到期该复习了」。
+- **插件**：复习句带淡紫「复习」徽标，开场改说「这句我们之前学过，还记得吗？」。
+- **统计**：`/profiles/{id}/report` 给出 `due_now` / `tracked_sentences` / `avg_stability`，并按到期日算出下周每天复习量。
+- 测试：`tests/test_fsrs.py`（8 条）+ `tests/test_reviews.py`（6 条）。
 
 ### 目标
 
@@ -166,13 +176,13 @@ CREATE TABLE sentence_reviews (
 
 ### 任务
 
-- [ ] `app/learning/srs.py`：FSRS 参数与 `review(state, score) -> state`（纯函数，先单测）
-- [ ] 表 + 迁移（`ensure_sqlite_columns` 不够，需要建表语句）
-- [ ] attempt 成功后写回；`done` 不再等价于「不再出现」
-- [ ] `/plans/next` 支持 `mix` 参数，默认 0.3
+- [x] `app/learning/fsrs.py`：FSRS-lite 参数与 `review(state, score) -> state`（纯函数，8 条单测）
+- [x] 表 + 迁移（`create_all` 建 `sentence_reviews`，无需迁移脚本）
+- [x] attempt 后写回（通过与否都写）；`done` 不再等价于「不再出现」
+- [ ] `/plans/next` 支持 `mix` 参数，默认 0.3（当前实现是「到期句直接回炉，不带比例」，比例留给下一步）
 - [ ] 跨影片句子匹配：按 `english` 归一化（小写、去标点）查当前片字幕 cue
-- [ ] 面板「复习」徽标 + 语音提示「这句我们之前学过，还记得吗」
-- [ ] 统计：`/learning/profile` 增加「待复习句数、平均稳定度」
+- [x] 面板「复习」徽标 + 语音提示「这句我们之前学过，还记得吗」
+- [x] 统计：周报里给 `due_now` / `tracked_sentences` / `avg_stability`（`/learning/profile` 暂未加）
 
 ### 验收
 
@@ -191,7 +201,7 @@ CREATE TABLE sentence_reviews (
 
 ### 体验
 
-- [ ] 家长报告：周报（学了几句、均分、最常错的词），导出 Markdown / CSV
+- [x] 家长报告：周报（时长、句数、均分、常错的重点词、下周复习计划），可复制 Markdown（设置页）
 - [x] 多孩子档案：已交付，见 [M0](#m0--多学习者档案已交付)
 - [ ] 离线模式：预生成 `sentence_briefs` + 预合成中文语音文件，断网也能跟读（评分仍需要网）
 - [ ] 全屏播放时面板改为浮层，不挤压画面

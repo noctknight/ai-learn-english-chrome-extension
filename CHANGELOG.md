@@ -9,6 +9,10 @@
 - 插件 `manifest.json`：`0.1.0` → `0.4.0`（与后端 `recommended_extension_version` 对齐，有单测约束）。
 
 ### 新增
+- 句子级记忆曲线（FSRS-lite）：`app/learning/fsrs.py` + `sentence_reviews` 表（`(user_id, english_norm)` 唯一）。每次跟读后按分数更新稳定度 / 难度 / 到期时间，通过与否都写；`/plans/next` 与 `/plans/{id}/start` 把到期句标成 `is_review`，插件显示淡紫「复习」徽标并改说「这句我们之前学过，还记得吗？」。
+- 到点收尾小结：`GET /sessions/{id}/summary` 返回今天这一段的句子、分数、均分与到期句数，收尾卡逐行渲染，点一行重听那句。
+- 家长周报：`GET /profiles/{id}/report?days=7|14|30` 给时长、句数、均分、每天明细、常错的重点词，以及**按下周到期的记忆曲线算出的每天复习量 + 新句预算**；设置页可生成并一键复制 Markdown。
+- `POST /sessions/{id}/watched`：到点收尾先报「今天陪着看了多久」（只增不减），家长直接关标签页也不让周报时长变 0。
 - 今日时长：每次进播放页先弹配置卡（学习者 + 20/30/45/60/90/120 分钟），后端按 `duration_minutes` 算今天这一段的时间窗，窗口外的句子不触发学习。
 - 续播：`/plans/next` 返回 `resume_ms` / `pending`，插件自动把进度条挪到上次没学完的那句。
 - 到点收尾：播到窗口末尾自动暂停 + 收尾卡片，「再看 15 分钟」调 `POST /sessions/{id}/window` 延窗。
@@ -22,6 +26,8 @@
 - `scripts/create_subtitle_agent.py`；`setup.sh` / `setup.ps1` 增加 `--with-agent` / `--with-subtitle-agent` / `--with-agents`（PS：`-WithAgent` 等）。
 
 ### 修复
+- 周报「时长」口径：以前只累加跟读的几十秒（`attempt.study_ms`），看起来像没学；现在按家长设定的窗口时长落库（`watched` / `end` 两条路径都取值较大者）。
+- 收尾卡副标题以前读 `state.items` 里 `done` 的数量，显示「学到 0 句」而清单里有两句；改为读 summary 的 `learned`。
 - 选人卡片以前没有出口：现在有「先不选 / 今天先不学」按钮、`Esc`、点遮罩三种关法；关掉后页面不锁死，面板留一个「选学习者」入口。
 - 「切换学习者」里点「先不选」退回时长卡片而不是空等，可以反复来回。
 
@@ -31,6 +37,8 @@
 - 仓库不再内置受版权保护的完整字幕文件（原 `subtitles/zootopia_2016_bilingual.srt` 移出版本库，`.gitignore` 改为全部忽略），`subtitles/README.md` 说明如何自备字幕与版权边界。
 
 ### 变更
+- 下周复习计划从**明天**起排 7 天（`next_week[0]` 是明天），今天的逾期句统一并入第一格，不会因为「今天已过」而消失。
+- 新句预算不再写死：取近 14 天每天新学句数的平均值，clamp 到 3–10，无历史默认 5。
 - `content.js` 的 `tick()` 在拖动进度条后按新位置重算「已放过去」，拖回去重看不再永久跳过句子。
 - e2e 增加「每次进片弹配置 / 时间窗 chip / 自动续播 / 到点收尾 / 再看 15 分钟」五条断言，假视频按 20 分钟窗口加长。
 - 第一个档案创建时自动认领 `user_id IS NULL` 的历史计划与会话，升级不掉进度。
@@ -46,8 +54,8 @@
 
 ### 计划中
 - M1 多站点：播放器适配器（腾讯视频 / B 站 / YouTube），见 `docs/roadmap.md`
-- M2 记忆曲线：FSRS 句子复习队列，`/plans/next` 按 70/30 混入复习
-- M3 家长周报、离线模式
+- M2 记忆曲线第二步：`/plans/next` 按 70/30 比例混入复习、跨影片句子的时间轴重匹配、词级联动
+- M3 离线模式、家长周报导出 CSV
 - M4 GitHub Actions 与 Release 打包
 
 ## [0.3.0] - 2026-12-05

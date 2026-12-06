@@ -106,7 +106,11 @@ idle ──到句尾──> speaking（示范英文/中文）
 `tick()`（250ms）里两道闸门：
 
 - **只在窗口内学习**：`end_ms + offset` 落在 `[start-1s, end]` 之外的句子直接跳过，不打断观影；
-- **到点收尾**：播放超过 `window_end` 且当前没有学习卡 → 暂停 + 语音「今天的份额看完了」+ `#endGate`（「再看 15 分钟」调 `/sessions/{id}/window`，「今天不看了」结束会话并把 `enabled` 关掉）。
+- **到点收尾**：播放超过 `window_end` 且当前没有学习卡 → 暂停 + 语音「今天的份额看完了」+ `#endGate`：
+  - 先 `GET /sessions/{id}/summary` 渲染今天的句子清单（英文 + 分数，按时间顺序），点某行重听那句；
+  - 再 `POST /sessions/{id}/watched` 报本次时长（家长直接关页也不丢）；
+  - 「再看 15 分钟」调 `/sessions/{id}/window`，「今天不看了」带 `watched_ms` 结束会话并把 `enabled` 关掉。
+- **复习标记**：`/plans/next` 的 `due_review` 显示在开始卡（「其中有 N 句到期该复习了」）；句子 `is_review=true` 时学习卡带淡紫「复习」徽标，开场改说「这句我们之前学过，还记得吗？」。
 
 拖进度条会按新位置重算 `state.triggered`（后面的句子重新可学、前面 5 秒外的算放过去），所以「拖回去重看」不会把句子永久判死。
 

@@ -41,6 +41,7 @@
 - `duration_minutes`：家长设定的「今天看多久」（插件给 20/30/45/60/90/120 六档），后端算今天这一段的时间窗，窗口外的句子不触发学习；不传 = 覆盖整部片。
 - `start_ms`：从影片哪个位置开始，不传就用「第一条没学完的句子」（续播）。
 - 返回里带 `window_start_ms / window_end_ms / resume_item_id`，插件据此跳转进度条并到点收尾。窗口只属于这一条会话，不写进计划。
+- 每条 item 带 `is_review`：这句是到期该复习的（记忆曲线排期到点），插件据此显示「复习」徽标并换开场话术。
 
 ```json
 { "session_id": 12, "plan_id": 5, "title": "Zootopia",
@@ -68,9 +69,11 @@
 
 | mode | 含义 | 附加字段 |
 |---|---|---|
-| `resume` | 这部片还有没学完的句子 | `plan_id`、`profile`、`resume_ms`（上次学到哪）、`pending`（还剩几句） |
+| `resume` | 这部片还有没学完的句子 | `plan_id`、`profile`、`resume_ms`（上次学到哪）、`pending`（还剩几句）、`due_review`（几句到期该复习）、`review_item_ids` |
 | `new` | 已学完或首次，按画像新建 | `plan_id`、`profile`、`note`、`resume_ms` |
 | `exhausted` | 全片可用句都学过了 | 无 |
+
+`due_review > 0` 时 `note` 会追加「另外有 N 句到期该复习了」，插件在开始卡上原样显示。
 
 ### `GET /plans/match?title=…`
 
@@ -135,9 +138,34 @@
 
 单词跟读，字段同上，额外带 `"word": "prey"`；返回 `score / passed / session_id` 与发音建议。
 
+### `GET /sessions/{session_id}/summary`
+
+到点收尾时取「今天学了哪几句」：
+
+```json
+{ "session_id": 12, "title": "Zootopia", "minutes": 30, "learned": 2, "passed": 1,
+  "avg_score": 71.5, "due_review": 1, "next_due": "2026-12-07T09:00:00",
+  "items": [{"plan_item_id": 112, "english": "I am a police officer.", "chinese": "我是警察",
+             "score": 88, "passed": true, "start_ms": 72000}] }
+```
+
+`items` 按 `start_ms` 排序，插件逐行渲染，点一下重听；`next_due` 是这些句子里最近一次到期时间。
+
+### `POST /sessions/{session_id}/watched`
+
+```json
+{ "watched_ms": 1200000 }
+```
+
+到点收尾先报一次「今天陪着看了多久」（只增不减）：家长直接关标签页也不会让周报时长变成 0。
+
 ### `POST /sessions/{session_id}/end`
 
-结束会话，返回本次 `attempts / passed / avg_score / study_ms`。
+```json
+{ "watched_ms": 1800000 }
+```
+
+结束会话，`watched_ms` 可选（同上，取与已累计值的较大者）；返回本次 `watched_ms / total_score / passed_items / ended_at`。
 
 ## 学习者档案
 
@@ -149,6 +177,7 @@
 | `PATCH` | `/profiles/{id}` | 改昵称 / 年龄 / 英语水平 |
 | `DELETE` | `/profiles/{id}` | 删档案，级联删该档案的计划、句子、会话、事件、记忆 |
 | `GET` | `/profiles/{id}/progress` | 该档案的学习进度（句数、均分、最近记录） |
+| `GET` | `/profiles/{id}/report?days=7` | 家长周报：近 N 天明细 + 记忆曲线统计 + **下周复习计划** |
 
 ```json
 // POST /profiles
@@ -158,6 +187,25 @@
 ```
 
 `english_level` 只收 `starter / beginner / elementary / intermediate`（入门 / 初级 / 中级 / 进阶）。它只决定「起步句子长度」，学满 5 次跟读后按实际表现自动校准。
+
+### `GET /profiles/{id}/report?days=7`
+
+```json
+{ "profile_id": 1, "name": "襄襄", "days": 7, "start_date": "2026-11-30", "end_date": "2026-12-06",
+  "total_minutes": 96, "total_sessions": 6, "total_learned": 23, "total_passed": 19,
+  "avg_score": 78.4, "active_days": 6,
+  "due_now": 3, "tracked_sentences": 23, "avg_stability": 4.2,
+  "daily": [{"date": "2026-12-01", "sessions": 1, "watched_minutes": 20,
+             "learned": 4, "passed": 3, "avg_score": 77.5}],
+  "next_week": [{"date": "2026-12-07", "weekday": "周一", "due": 3, "new": 5, "total": 8, "is_weekend": false}],
+  "next_week_due": 3, "next_week_new": 35,
+  "weak_words": [{"word": "officer", "count": 2}],
+  "note": "下周有 3 句到期要复习，按每天 5 句新内容排；复习量来自记忆曲线的到期日。" }
+```
+
+- `next_week`：从**明天**起 7 天，每天 `due`（记忆曲线到期句数，逾期统一并入第一天）+ `new`（新句预算）+ `total`；新句预算取近 14 天每天平均新学句数，clamp 到 3–10，无历史默认 5。
+- `weak_words`：没念好（`score < 60`）的句子里出现过的重点词计数——不是单词级失败统计（单词跟读不落库）。
+- `note` 是给家长看的一句话总结。
 
 ## 学习画像与记录
 

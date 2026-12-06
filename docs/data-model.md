@@ -64,6 +64,23 @@ SQLite（`data/vocab.db`），SQLAlchemy 2.0。启动时 `Base.metadata.create_a
 | `movie_note` | 电影语境里的实际含义 |
 | `version` | 口径版本；`BRIEF_VERSION` 升版后旧缓存自动重算 |
 
+### `sentence_reviews`
+
+句子级记忆状态（FSRS-lite），`(user_id, english_norm)` 唯一，同一句在不同影片里共用一份记忆：
+
+| 字段 | 说明 |
+|---|---|
+| `english_norm` | 归一化英文（小写、去标点、压空格、`’`→`'`），跨影片对齐同一句 |
+| `english` / `chinese` / `movie` | 最近一次学到的原文与出处 |
+| `stability` | 记忆稳定度（天），决定下次到期时间 |
+| `difficulty` | 难度 1–10，答错上调 |
+| `reps` / `lapses` | 复习次数 / 遗忘次数 |
+| `last_score` / `last_at` | 上次分数与时间 |
+| `due_at` | 下次到期时间；`due_at <= now` 即「该复习了」 |
+| `plan_item_id` | 最近一次对应的计划项 |
+
+**只写不删**：通过与否都落库（答错正是排期输入）；表由 `create_all` 自动建，老库重启即补上。
+
 ### `learning_memories`
 
 一次成功跟读的记忆快照：句子、难度、词汇、语法、纠错要点、分数、等级、是否通过、学习耗时。面板的「学习记录」和画像都读它。
@@ -75,6 +92,7 @@ learning_plans 1─n plan_items
 learning_plans 1─n study_sessions 1─n study_events
 plan_items     1─n study_events
 plan_items     1─n learning_memories
+users          1─n sentence_reviews（按 english_norm 去重）
 sentence_briefs  ──(english)──  plan_items（逻辑关联，无外键）
 ```
 
@@ -86,6 +104,10 @@ SELECT count(*) FROM plan_items WHERE plan_id = 5 AND done = 0;
 
 -- 最近的跟读记录
 SELECT created_at, score, english FROM learning_memories ORDER BY id DESC LIMIT 10;
+
+-- 今天到期该复习的句子
+SELECT english, round(stability, 1), due_at FROM sentence_reviews
+WHERE due_at <= datetime('now') ORDER BY due_at LIMIT 10;
 
 -- 今日学习量
 SELECT count(*), avg(score) FROM learning_memories WHERE date(created_at) = date('now');
