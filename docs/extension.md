@@ -173,9 +173,24 @@ idle ──到句尾──> speaking（示范英文/中文）
 
 删除档案会级联删掉该档案的计划与学习记录（后端 `/profiles/{id}` 的既定行为），当前档案被删后插件下次打开会重新让你选人。
 
+## 字幕音频对齐（ASR 对齐）
+
+会话开始后 `content.js` 非阻塞地发 `ALIGN_TAB`，整条链路在后台跑，不打断学习：
+
+1. `background.js` 调 `chrome.tabCapture.getMediaStreamId({ targetTabId })` 拿到标签音频流 id（该 API 只能在 service worker 里调）；
+2. 确保 offscreen 文档存在（`chrome.offscreen.createDocument`，reason `USER_MEDIA`），把流 id 发 `START_ALIGN` 给它；
+3. `offscreen.js` 里 `getUserMedia`（`chromeMediaSource: "tab"`）+ `MediaRecorder`（webm/opus，1 秒一片），录 240 秒后直接 `POST /subtitles/align`（service worker 没有 DOM，录音和 FormData 都只能在 offscreen 里做）；
+4. 后端把 `ALIGN_RESULT` 经 service worker 转发回内容脚本：成功就按响应里的 `pieces` 重写本地 `state.items` 的时间戳并弹 toast，失败弹红色 toast，原时间轴不动。
+
+注意点：
+
+- `tabCapture` 只在普通标签页有效，切到别的标签或最小化会让流静音；
+- offscreen 文档同一时刻只能有一个，对齐结束后 service worker 主动 `closeDocument()`；
+- 只录前 240 秒：固定偏移和线性漂移在这一段就能定准，剪辑跳变若发生在更后面，要等下一段录音才能覆盖。
+
 ## 权限
 
-- `storage`、`activeTab`
+- `storage`、`activeTab`、`tabCapture`
 - host：`*://*.iqiyi.com/*`、`http://127.0.0.1/*`、`http://localhost/*`
 
 插件没有执行系统命令的能力，所以后端要自己起（或用 `scripts/service.sh` 常驻）。

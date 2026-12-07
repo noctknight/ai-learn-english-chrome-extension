@@ -8,9 +8,9 @@ class Settings(BaseSettings):
     data_dir: str = "./data"
 
     # 版本对齐：插件每次进页面都会比一次，落后就提示去 chrome://extensions 重新加载
-    app_version: str = "0.5.0"
+    app_version: str = "0.6.0"
     min_extension_version: str = "0.4.0"          # 低于它就直接拦下学习（协议可能不兼容）
-    recommended_extension_version: str = "0.5.0"  # 低于它只提示，不拦
+    recommended_extension_version: str = "0.6.0"  # 低于它只提示，不拦
 
     # 火山引擎方舟（Ark）OpenAI 兼容接口
     llm_base_url: str = "https://ark.cn-beijing.volces.com/api/v3"
@@ -53,6 +53,19 @@ class Settings(BaseSettings):
     # 字幕源（公开 API，仅用于语言学习）
     subtitle_api_base: str = "https://api.thesubtitledb.org"
     subtitle_dir: str = "./subtitles"
+
+    # 火山录音文件极速识别（字幕音频对齐用）：新版控制台一个 App Key 即可，
+    # 旧版控制台才需要 app id + access key 两个头
+    speech_base_url: str = "https://openspeech.bytedance.com"
+    speech_api_key: str = ""
+    speech_app_id: str = ""
+    speech_access_key: str = ""
+    speech_resource_id: str = "volc.bigasr.auc_turbo"
+    speech_timeout_seconds: float = 180.0
+
+    # 对齐判定：锚点少于这个数不敢改时间轴；置信度高于该值才算「校准成功」
+    align_min_anchors: int = 12
+    align_good_confidence: float = 0.8
 
     # self-host worker
     worker_enabled: bool = True

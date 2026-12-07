@@ -1,6 +1,9 @@
 // 后台：统一转发 API 请求（扩展上下文不受页面 CORS 限制）
 const DEFAULT_API = "http://127.0.0.1:8000";
 
+// 正在做音频对齐的标签页，ALIGN_RESULT 回来时要转发给它
+let alignTabId = 0;
+
 async function getApiBase() {
   const { apiBase } = await chrome.storage.sync.get({ apiBase: DEFAULT_API });
   return (apiBase || DEFAULT_API).replace(/\/$/, "");
@@ -38,7 +41,15 @@ async function apiFetch(path, options = {}, retries = 1) {
   return data;
 }
 
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  // offscreen 录完音、后端对齐完，把结果转发给发起对齐的内容脚本，然后关掉 offscreen
+  if (msg.type === "ALIGN_RESULT" && sender.url && sender.url.endsWith("/offscreen.html")) {
+    if (alignTabId) {
+      chrome.tabs.sendMessage(alignTabId, msg).catch(() => {});
+    }
+    chrome.offscreen.closeDocument().catch(() => {});
+    return false;
+  }
   (async () => {
     try {
       if (msg.type === "MATCH_PLAN") {
@@ -198,6 +209,33 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         } catch (err) {
           return sendResponse({ ok: false, error: String(err && err.message || err) });
         }
+      }
+      if (msg.type === "ALIGN_TAB") {
+        // 录当前标签页的声音做字幕对齐：getMediaStreamId 只能在 SW 里拿，
+        // 真正的录音在 offscreen 文档里，结果由它主动发 ALIGN_RESULT 回来
+        const tabId = _sender.tab && _sender.tab.id;
+        if (!tabId) return sendResponse({ ok: false, error: "没有标签页上下文，无法录音" });
+        alignTabId = tabId;
+        const base = await getApiBase();
+        const profileId = await getProfileId();
+        const streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: tabId });
+
+        if (!(await chrome.offscreen.hasDocument())) {
+          await chrome.offscreen.createDocument({
+            url: "offscreen.html",
+            reasons: ["USER_MEDIA"],
+            justification: "录制当前标签页音频，用于把字幕时间轴对齐到画面",
+          });
+        }
+        await chrome.runtime.sendMessage({
+          type: "START_ALIGN",
+          streamId,
+          planId: msg.planId,
+          apiBase: base,
+          profileId,
+          seconds: msg.seconds || 240,
+        });
+        return sendResponse({ ok: true, data: { started: true } });
       }
       if (msg.type === "HEALTH") {
         return sendResponse({ ok: true, data: await apiFetch("/health") });

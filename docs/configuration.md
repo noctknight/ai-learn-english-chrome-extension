@@ -27,9 +27,16 @@ cp .env.example .env
 | `VOCAB_SUBTITLE_API_BASE` | `https://api.thesubtitledb.org` | 字幕公开 API |
 | `VOCAB_SUBTITLE_DIR` | `./subtitles` | 字幕缓存目录 |
 | `VOCAB_WORKER_ENABLED` | `true` | 学习事件异步落盘到 `data/events/` |
-| `VOCAB_APP_VERSION` | `0.5.0` | 后端版本，`/version` 与 OpenAPI 的 `version` 都用它 |
+| `VOCAB_APP_VERSION` | `0.6.0` | 后端版本，`/version` 与 OpenAPI 的 `version` 都用它 |
 | `VOCAB_MIN_EXTENSION_VERSION` | `0.4.0` | 插件低于它直接被拦（接口不兼容时的硬闸） |
-| `VOCAB_RECOMMENDED_EXTENSION_VERSION` | `0.5.0` | 插件低于它只软提示可更新；**必须等于 `extension/manifest.json` 的 `version`**，有单测盯着 |
+| `VOCAB_RECOMMENDED_EXTENSION_VERSION` | `0.6.0` | 插件低于它只软提示可更新；**必须等于 `extension/manifest.json` 的 `version`**，有单测盯着 |
+| `VOCAB_SPEECH_BASE_URL` | `https://openspeech.bytedance.com` | 录音文件极速识别服务域名 |
+| `VOCAB_SPEECH_API_KEY` | 空 | 新版控制台 App Key，字幕音频对齐用；留空则 `/subtitles/align` 不可用 |
+| `VOCAB_SPEECH_APP_ID` / `VOCAB_SPEECH_ACCESS_KEY` | 空 | 旧版控制台的两个头，与 App Key 二选一 |
+| `VOCAB_SPEECH_RESOURCE_ID` | `volc.bigasr.auc_turbo` | 极速识别资源 id |
+| `VOCAB_SPEECH_TIMEOUT_SECONDS` | `180` | 单次识别超时 |
+| `VOCAB_ALIGN_MIN_ANCHORS` | `12` | 锚点少于该数拒绝改写时间轴 |
+| `VOCAB_ALIGN_GOOD_CONFIDENCE` | `0.8` | 「校准成功」的置信度阈值 |
 | `VOCAB_TTS_MODEL` / `VOCAB_TTS_VOICE` / `VOCAB_TTS_FORMAT` | `doubao-seed-tts` / `zh_female_vv_uranus_bigtts` / `mp3` | 预留字段；当前账号 `/audio/speech` 不可用，实际 TTS 在插件里用浏览器语音合成 |
 
 ## 模型分工

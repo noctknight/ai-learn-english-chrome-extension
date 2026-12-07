@@ -6,9 +6,11 @@
 
 ### 版本
 
-- 插件 `manifest.json`：`0.4.0` → `0.5.0`（与后端 `recommended_extension_version` 对齐，有单测约束）。
+- 插件 `manifest.json`：`0.5.0` → `0.6.0`（与后端 `recommended_extension_version` 对齐，有单测约束）。
 
 ### 新增
+- 字幕音频对齐（ASR 对齐）：插件在会话开始后用 `tabCapture` + offscreen 文档录当前标签页 240 秒声音，`POST /subtitles/align` 上传；后端先 ffmpeg 转 16kHz wav，再调火山录音文件极速识别（flash，词级时间戳），把 SRT 文本与 ASR 词序列做带状 DP 对齐，鲁棒拟合分段仿射映射后重写 SRT 与 `plan_items` 时间戳。
+- 选错集自动识别：token 匹配率过低或锚点不足时拒绝改写并返回 422，不再把错误时间轴硬套上去；响应里带分段映射 `pieces`，插件本地缓存的句子按同一映射即时生效，不用等下次进页面。
 - 句子级记忆曲线（FSRS-lite）：`app/learning/fsrs.py` + `sentence_reviews` 表（`(user_id, english_norm)` 唯一）。每次跟读后按分数更新稳定度 / 难度 / 到期时间，通过与否都写；`/plans/next` 与 `/plans/{id}/start` 把到期句标成 `is_review`，插件显示淡紫「复习」徽标并改说「这句我们之前学过，还记得吗？」。
 - 到点收尾小结：`GET /sessions/{id}/summary` 返回今天这一段的句子、分数、均分与到期句数，收尾卡逐行渲染，点一行重听那句。
 - 家长周报：`GET /profiles/{id}/report?days=7|14|30` 给时长、句数、均分、每天明细、常错的重点词，以及**按下周到期的记忆曲线算出的每天复习量 + 新句预算**；设置页可生成并一键复制 Markdown。

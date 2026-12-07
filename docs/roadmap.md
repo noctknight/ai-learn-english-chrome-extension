@@ -133,11 +133,13 @@
 - **模型补中文**：`llm.translate_lines()` 每 40 句一批调 `chat_json`，只补缺中文的句子，失败批次跳过不阻塞；`plan_items.chinese` 与原有的对照链路一致。
 - **按时长挑字幕**：`rank_english(candidates, duration_ms)` 用「cue 数 × 2.6s ≈ 时长」排序，下载后再用最后一条 cue 的真实 `end_ms` 复核；差太多的换下一条。字幕比视频长时裁掉视频之后的 cue。
 - **插件传时长**：`generatePlan()` 把 `findVideo().duration` 传成 `duration_seconds`。
+- **ASR 音频对齐（0.6.0）**：`app/subtitles/asr.py` 调火山 flash 识别出词级时间戳，`alignment.py` 做带状 DP 序列对齐 + 鲁棒分段仿射拟合，重写 SRT 与 `plan_items`；插件侧 `tabCapture` + offscreen 录 240 秒标签音频。选错集（匹配率过低 / 锚点不足）直接拒绝改写。
 
 ### 后续
 
-- [ ] 让用户指定「第几季第几集」：目前只能靠时长猜，看的集和字幕不是同一集时时间轴仍会偏（需要字幕源提供 per-episode 数据）。
-- [ ] 缓存「片名 → 已选字幕」的映射，同一部剧第二次生成不再重新探测。
+- [ ] 让用户指定「第几季第几集」：目前只能靠时长和 ASR 匹配猜，看的集和字幕不是同一集时仍可能偏（需要字幕源提供 per-episode 数据）。
+- [ ] 对齐覆盖全片：现在只录前 240 秒，更后面的剪辑跳变要分段录音才能覆盖。
+- [ ] 缓存「片名 → 已选字幕 / 已对齐映射」，同一部剧第二次生成不再重新探测。
 
 ---
 

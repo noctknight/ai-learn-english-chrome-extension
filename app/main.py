@@ -5,7 +5,19 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from .config import settings
 from .database import Base, SessionLocal, engine, ensure_sqlite_columns
-from .routers import analysis, learning, plan, profiles, records, reviews, session, stats, users, words
+from .routers import (
+    analysis,
+    learning,
+    plan,
+    profiles,
+    records,
+    reviews,
+    session,
+    stats,
+    subtitles,
+    users,
+    words,
+)
 from .seed import seed_database
 from .worker.local_worker import worker
 
@@ -46,7 +58,19 @@ def create_app() -> FastAPI:
     finally:
         db.close()
 
-    for r in (analysis, users, profiles, words, reviews, records, plan, session, stats, learning):
+    for r in (
+        analysis,
+        users,
+        profiles,
+        words,
+        reviews,
+        records,
+        plan,
+        session,
+        stats,
+        learning,
+        subtitles,
+    ):
         app.include_router(r.router)
 
     @app.get("/health", tags=["meta"])

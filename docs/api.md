@@ -172,6 +172,41 @@
 
 结束会话，`watched_ms` 可选（同上，取与已累计值的较大者）；返回本次 `watched_ms / total_score / passed_items / ended_at`。
 
+## 字幕音频对齐
+
+### `POST /subtitles/align`
+
+`multipart/form-data`：
+
+| 字段 | 说明 |
+|---|---|
+| `plan_id` | 要校准的学习计划 id |
+| `audio` | 当前标签页的录音（webm/opus/wav/mp3，≤100MB；插件录的是 240 秒标签音频） |
+
+后端流程：ffmpeg 转 16kHz 单声道 wav → 火山录音文件极速识别（flash）出词级时间戳 → SRT 文本与 ASR 词序列做带状 DP 对齐 → 鲁棒拟合分段仿射映射 → 重写 SRT 与 `plan_items` 时间戳。
+
+成功响应（200）：
+
+```json
+{
+  "plan_id": 6,
+  "subtitle_path": "subtitles/1668_1165773846_aligned.srt",
+  "confidence": 0.97,
+  "segments": 1,
+  "matched_tokens": 89,
+  "median_residual_ms": 120,
+  "pieces": [
+    {"lo": 0, "hi": 1320000, "slope": 1.0, "intercept": 3000.0}
+  ]
+}
+```
+
+`pieces` 是分段映射（真实时间 = `slope × 字幕时间 + intercept`），插件拿它把本地缓存的句子即时改写。失败情况：
+
+- `422`：锚点不足或匹配率过低，字幕和当前视频不是同一集（`detail` 带原因，原字幕不动）；
+- `502`：语音识别调用失败，`detail` 带火山返回的 code / logid；
+- `400`：音频为空或 ffmpeg 转码失败。
+
 ## 学习者档案
 
 | 方法 | 路径 | 说明 |

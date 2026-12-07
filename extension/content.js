@@ -319,6 +319,13 @@
       .startHint { margin-top: 6px; font-size: 12px; color: #7f93b3; line-height: 1.5; }
       .who { font-size: 11.5px; padding: 2px 8px; border-radius: 999px; cursor: pointer;
         background: #1b2740; color: #9ecbff; border: 1px solid rgba(120,170,255,.18); }
+      .toast { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%);
+        max-width: 92%; font-size: 12px; padding: 7px 12px; border-radius: 999px;
+        background: rgba(20,32,55,.95); color: #cfe0f5; border: 1px solid rgba(120,170,255,.25);
+        box-shadow: 0 6px 24px rgba(0,0,0,.35); z-index: 9; transition: opacity .4s; }
+      .toast.hidden { display: none; }
+      .toast.ok { color: #9fe8bb; border-color: rgba(110,220,160,.35); }
+      .toast.bad { color: #ffc4c4; border-color: rgba(255,140,140,.35); }
     </style>
     <div class="shell" id="shell">
       <div class="orbRow">
@@ -371,6 +378,7 @@
           <ul class="list" id="history"></ul>
         </div>
       </div>
+      <div class="toast hidden" id="toast"></div>
     </div>
     <button class="bubble" id="bubble" title="展开跟读教练">英</button>
     <div class="gate hidden" id="gate">
@@ -447,6 +455,59 @@
   document.documentElement.appendChild(host);
 
   const $ = (id) => shadow.getElementById(id);
+
+  // ---------- 字幕音频对齐（非阻塞） ----------
+  let toastTimer = null;
+  function showToast(text, kind = "") {
+    const box = $("toast");
+    box.textContent = text;
+    box.className = `toast ${kind}`.trim();
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => box.classList.add("hidden"), 6_000);
+  }
+
+  function makeTimeMapper(pieces) {
+    return (ms) => {
+      let p = pieces.find((x) => ms >= x.lo && ms <= x.hi);
+      if (!p) p = ms < pieces[0].lo ? pieces[0] : pieces[pieces.length - 1];
+      return Math.round(p.slope * ms + p.intercept);
+    };
+  }
+
+  // 后端对齐结果回来时，本地缓存的 items 按同一映射即时改写
+  chrome.runtime.onMessage.addListener((msg) => {
+    if (msg.type !== "ALIGN_RESULT") return;
+    if (!msg.ok) {
+      showToast("字幕校准没成功：" + (msg.error || ""), "bad");
+      return;
+    }
+    const d = msg.data;
+    if (!d || !Array.isArray(d.pieces) || !d.pieces.length) return;
+    const mapTime = makeTimeMapper(d.pieces);
+    state.items.forEach((it) => {
+      const s = Math.max(0, mapTime(it.start_ms));
+      it.start_ms = s;
+      it.end_ms = Math.max(s + 100, mapTime(it.end_ms));
+    });
+    if (state.activeItem) {
+      const cur = state.items.find((i) => i.id === state.activeItem.id);
+      if (cur) Object.assign(state.activeItem, { start_ms: cur.start_ms, end_ms: cur.end_ms });
+    }
+    renderNext();
+    showToast(
+      `字幕已按声音校准（${d.segments} 段，残差 ${d.median_residual_ms}ms，置信度 ${Math.round(d.confidence * 100)}%）`,
+      "ok"
+    );
+  });
+
+  async function startTabAlignment(planId) {
+    try {
+      const r = await send({ type: "ALIGN_TAB", planId, seconds: 240 });
+      if (r && !r.ok) console.warn("tab align skipped:", r.error);
+    } catch (e) {
+      console.warn("tab align failed:", e);
+    }
+  }
 
   // ---------- 贾维斯式光球 ----------
   // 等待（用户看视频）= 绕中心慢速自转；讲解（插件在说话）= 随音量向外律动；
@@ -2381,6 +2442,8 @@
     }
     state.sessionId = s.data.session_id;
     state.items = s.data.items;
+    // 后台录当前标签页的声音，ASR 对齐后把映射推回来；不阻塞学习流程
+    startTabAlignment(planId);
     state.windowMinutes = decision.minutes || 0;
     if (s.data.window_start_ms != null && s.data.window_end_ms != null) {
       state.window = { start: s.data.window_start_ms, end: s.data.window_end_ms };
