@@ -133,7 +133,7 @@
 - **模型补中文**：`llm.translate_lines()` 每 40 句一批调 `chat_json`，只补缺中文的句子，失败批次跳过不阻塞；`plan_items.chinese` 与原有的对照链路一致。
 - **按时长挑字幕**：`rank_english(candidates, duration_ms)` 用「cue 数 × 2.6s ≈ 时长」排序，下载后再用最后一条 cue 的真实 `end_ms` 复核；差太多的换下一条。字幕比视频长时裁掉视频之后的 cue。
 - **插件传时长**：`generatePlan()` 把 `findVideo().duration` 传成 `duration_seconds`。
-- **ASR 音频对齐（0.6.0）**：`app/subtitles/asr.py` 调火山 flash 识别出词级时间戳，`alignment.py` 做带状 DP 序列对齐 + 鲁棒分段仿射拟合，重写 SRT 与 `plan_items`；插件侧 `tabCapture` + offscreen 录 240 秒标签音频。选错集（匹配率过低 / 锚点不足）直接拒绝改写。
+- **ASR 音频对齐（0.6.0）**：`app/subtitles/asr.py` 支持三种引擎（本地 faster-whisper / 方舟音频模型分块 / 火山 flash），`auto` 按可用性挑；没有 `volc.bigasr.auc_turbo` 权限也能用前两种。火山 flash 识别出词级时间戳，`alignment.py` 做带状 DP 序列对齐 + 鲁棒分段仿射拟合，重写 SRT 与 `plan_items`；插件侧 `tabCapture` + offscreen 录 240 秒标签音频。选错集（匹配率过低 / 锚点不足）直接拒绝改写。
 
 ### 后续
 

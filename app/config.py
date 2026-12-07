@@ -54,6 +54,21 @@ class Settings(BaseSettings):
     subtitle_api_base: str = "https://api.thesubtitledb.org"
     subtitle_dir: str = "./subtitles"
 
+    # 对齐用的语音识别引擎：auto = 本地 whisper → 方舟音频模型（分块）→ 火山 flash
+    #   whisper：faster-whisper 本地跑，词级时间戳，装了就优先用，不消耗额度
+    #   ark：复用已有的方舟音频模型，按静音切块转写，时间戳精度到块内按字数摊
+    #   volc：火山录音文件极速识别（需要开通 volc.bigasr.auc_turbo 权限）
+    asr_engine: str = "auto"
+    # 对齐只需要「词对不对得上」，tiny.en 够用且快一倍；要更准可换 base.en / small.en
+    whisper_model: str = "tiny.en"
+    whisper_compute_type: str = "int8"
+    whisper_device: str = "auto"
+    whisper_beam_size: int = 1
+    # ffmpeg 路径；留空则自动找 PATH / imageio-ffmpeg 自带的二进制
+    ffmpeg_path: str = ""
+    ark_asr_chunk_seconds: float = 20.0
+    ark_asr_max_chunks: int = 24
+
     # 火山录音文件极速识别（字幕音频对齐用）：新版控制台一个 App Key 即可，
     # 旧版控制台才需要 app id + access key 两个头
     speech_base_url: str = "https://openspeech.bytedance.com"

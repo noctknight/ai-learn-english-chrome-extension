@@ -30,6 +30,11 @@ cp .env.example .env
 | `VOCAB_APP_VERSION` | `0.6.0` | 后端版本，`/version` 与 OpenAPI 的 `version` 都用它 |
 | `VOCAB_MIN_EXTENSION_VERSION` | `0.4.0` | 插件低于它直接被拦（接口不兼容时的硬闸） |
 | `VOCAB_RECOMMENDED_EXTENSION_VERSION` | `0.6.0` | 插件低于它只软提示可更新；**必须等于 `extension/manifest.json` 的 `version`**，有单测盯着 |
+| `VOCAB_ASR_ENGINE` | `auto` | 对齐用的语音识别引擎：`whisper`（本地，首选）/ `ark`（方舟音频模型分块）/ `volc`（火山录音识别）；`auto` 按可用性依次挑 |
+| `VOCAB_WHISPER_MODEL` | `tiny.en` | faster-whisper 模型；对齐只求词对得上，`tiny.en` 比 `small.en` 快一倍，要更准可换 `base.en` / `small.en` |
+| `VOCAB_WHISPER_DEVICE` / `VOCAB_WHISPER_COMPUTE_TYPE` / `VOCAB_WHISPER_BEAM_SIZE` | `auto` / `int8` / `1` | 设备不可用会自动退回 CPU |
+| `VOCAB_ARK_ASR_CHUNK_SECONDS` / `VOCAB_ARK_ASR_MAX_CHUNKS` | `20` / `24` | 方舟分块转写的块长与块数上限 |
+| `VOCAB_FFMPEG_PATH` | 空 | 找不到 ffmpeg 时指定；留空则按 PATH → `imageio-ffmpeg` 自带二进制 |
 | `VOCAB_SPEECH_BASE_URL` | `https://openspeech.bytedance.com` | 录音文件极速识别服务域名 |
 | `VOCAB_SPEECH_API_KEY` | 空 | 新版控制台 App Key，字幕音频对齐用；留空则 `/subtitles/align` 不可用 |
 | `VOCAB_SPEECH_APP_ID` / `VOCAB_SPEECH_ACCESS_KEY` | 空 | 旧版控制台的两个头，与 App Key 二选一 |

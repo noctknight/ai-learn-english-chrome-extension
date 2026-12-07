@@ -502,7 +502,7 @@
 
   async function startTabAlignment(planId) {
     try {
-      const r = await send({ type: "ALIGN_TAB", planId, seconds: 240 });
+      const r = await send({ type: "ALIGN_TAB", planId, seconds: 180 });
       if (r && !r.ok) console.warn("tab align skipped:", r.error);
     } catch (e) {
       console.warn("tab align failed:", e);

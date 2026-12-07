@@ -183,7 +183,15 @@
 | `plan_id` | 要校准的学习计划 id |
 | `audio` | 当前标签页的录音（webm/opus/wav/mp3，≤100MB；插件录的是 240 秒标签音频） |
 
-后端流程：ffmpeg 转 16kHz 单声道 wav → 火山录音文件极速识别（flash）出词级时间戳 → SRT 文本与 ASR 词序列做带状 DP 对齐 → 鲁棒拟合分段仿射映射 → 重写 SRT 与 `plan_items` 时间戳。
+后端流程：ffmpeg 转 16kHz 单声道 wav → 语音识别出词级时间戳 → SRT 文本与 ASR 词序列做带状 DP 对齐 → 鲁棒拟合分段仿射映射 → 重写 SRT 与 `plan_items` 时间戳。
+
+识别引擎按 `VOCAB_ASR_ENGINE` 选（响应里的 `engine` 会告诉你实际用了哪个）：
+
+| 引擎 | 需要什么 | 时间戳精度 | 参考耗时 |
+|---|---|---|---|
+| `whisper` | `pip install faster-whisper`（本地，无云权限） | 词级 | 100 秒音频约 55 秒（M 系列 CPU、`tiny.en`） |
+| `ark` | 现有方舟 Key（`doubao-seed-2-1-lite` 音频模型） | 块内按词数摊，约 ±0.3 秒/词 | 100 秒音频约十几个块，几秒 |
+| `volc` | 开通 `volc.bigasr.auc_turbo` 的 Volc Key | 词级 | 十几秒 |
 
 成功响应（200）：
 

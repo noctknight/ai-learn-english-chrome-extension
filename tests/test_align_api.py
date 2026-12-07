@@ -81,7 +81,9 @@ def test_align_endpoint_rewrites_srt_and_items(tmp_path, monkeypatch):
         lambda *a, **k: SimpleNamespace(returncode=0, stdout=b"wav", stderr=b""),
     )
     monkeypatch.setattr(
-        sub_router.asr, "transcribe", lambda b: asr.ASRResult(_offset_words(cues, 3_000), 0, "")
+        sub_router.asr,
+        "transcribe_auto",
+        lambda b, engine=None: (asr.ASRResult(_offset_words(cues, 3_000), 0, ""), "whisper"),
     )
 
     resp = client.post(
@@ -121,7 +123,9 @@ def test_align_rejects_wrong_episode(tmp_path, monkeypatch):
     )
     other = [asr.ASRWord(tok, k * 1000, k * 1000 + 800)
              for k, tok in enumerate("galaxy rocket planet engine captain helmet".split())]
-    monkeypatch.setattr(sub_router.asr, "transcribe", lambda b: asr.ASRResult(other, 0, ""))
+    monkeypatch.setattr(
+        sub_router.asr, "transcribe_auto", lambda b, engine=None: (asr.ASRResult(other, 0, ""), "whisper")
+    )
 
     resp = client.post(
         "/subtitles/align",

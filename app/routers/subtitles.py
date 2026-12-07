@@ -20,7 +20,7 @@ MAX_AUDIO_BYTES = 100 * 1024 * 1024
 def _to_wav(audio_bytes: bytes) -> bytes:
     """浏览器录的是 webm/opus，统一转 16kHz 单声道 wav 再喂给 ASR。"""
     proc = subprocess.run(
-        ["ffmpeg", "-y", "-i", "pipe:0", "-ac", "1", "-ar", "16000", "-f", "wav", "pipe:1"],
+        [asr.ffmpeg_bin(), "-y", "-i", "pipe:0", "-ac", "1", "-ar", "16000", "-f", "wav", "pipe:1"],
         input=audio_bytes,
         capture_output=True,
     )
@@ -50,7 +50,7 @@ async def align_subtitle(
 
     wav_bytes = _to_wav(audio_bytes)
     try:
-        asr_result = asr.transcribe(wav_bytes)
+        asr_result, engine = asr.transcribe_auto(wav_bytes)
     except asr.ASRError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
@@ -77,7 +77,7 @@ async def align_subtitle(
             "step": "align",
             "action": "asr_align",
             "observation": (
-                f"按标签页录音对齐：锚点 {report.matched_tokens} 个、"
+                f"按标签页录音对齐（{engine}）：锚点 {report.matched_tokens} 个、"
                 f"{report.segments} 段映射、残差中位 {round(report.median_residual_ms)}ms、"
                 f"置信度 {report.confidence:.2f}"
             ),
@@ -93,6 +93,7 @@ async def align_subtitle(
         "segments": report.segments,
         "matched_tokens": report.matched_tokens,
         "median_residual_ms": round(report.median_residual_ms),
+        "engine": engine,
         # 把分段映射也回给插件：本地缓存的 items 要按同一映射即时改写，
         # 不能等下次进页面才生效
         "pieces": [
