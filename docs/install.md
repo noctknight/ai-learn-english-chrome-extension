@@ -1,6 +1,6 @@
 # 安装与使用
 
-从零到「打开爱奇艺就能学」大约 10 分钟。全程只需要三样东西：**Python 3.12**、**Chrome**、**火山引擎方舟 API Key**。
+从零到「打开爱奇艺就能学」大约 10 分钟。全程只需要三样东西：**Python 3.12**、**Chrome**、**火山引擎方舟 API Key**。想做字幕音频自动校准的话再加一个 **ffmpeg**（不装也能学，只是字幕对不上画面时没法自动量偏移）。
 
 > 安装之前请先读 [DISCLAIMER.md](../DISCLAIMER.md)：这个项目是个人学习用途，抓字幕、在播放页操控视频、调用方舟模型、保存学习数据都由你本人在自己设备上实施，请自备合法观看权限、字幕仅用于个人学习，作者不承担使用后果。继续往下装即视为接受。
 
@@ -24,7 +24,8 @@
 | Python | **3.12**（3.11 不行，3.13 未验证） | `sqlalchemy`/`pydantic` 版本按 3.12 锁定 |
 | 浏览器 | Chrome / Edge / 其他 Chromium 内核 | 插件是 Manifest V3，Safari / Firefox 不支持 |
 | 方舟 | 火山引擎账号 + API Key | 文本与音频模型都走方舟 |
-| 磁盘 | 约 500 MB（venv + 依赖 + 数据库） | 字幕与事件流水另算 |
+| ffmpeg | 任意 6.0+ 版本 | 字幕音频校准的转码与静音切块；`brew install ffmpeg` / `winget install Gyan.FFmpeg`。找不到会自动退回 `pip` 装的 `imageio-ffmpeg` 自带二进制 |
+| 磁盘 | 约 500 MB（venv + 依赖 + 数据库） | 字幕与事件流水另算；装了 faster-whisper 再加约 100 MB（含 `tiny.en` 模型 75 MB） |
 | 网络 | 能访问 `ark.cn-beijing.volces.com` 与 `api.thesubtitledb.org` | 生成计划时需要下载字幕 |
 
 不需要：Docker、Node.js、数据库服务、任何云端账号。
@@ -78,9 +79,20 @@ VOCAB_LLM_API_KEY=你的key
 # Homebrew（已装可跳过）
 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
 
-brew install python@3.12 git
+brew install python@3.12 git ffmpeg
 python3.12 -V      # 应输出 Python 3.12.x
+ffmpeg -version | head -1
 ```
+
+`ffmpeg` 只给字幕音频校准用。装完不在 `PATH` 里也没关系：后端会主动看 `/opt/homebrew/bin`、`/usr/local/bin`，最后退回 `imageio-ffmpeg` 自带的二进制。
+
+> macOS 14 及更早的老机器，Homebrew 已经不给 ffmpeg 出预编译包，`brew install ffmpeg` 会变成源码编译（要 Xcode CLT，半小时起步）。这种情况直接用静态包：
+>
+> ```bash
+> curl -L -o /tmp/ffmpeg https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-darwin-arm64
+> install -m 755 /tmp/ffmpeg /opt/homebrew/bin/ffmpeg
+> ffmpeg -version | head -1
+> ```
 
 没有 Homebrew 也可以从 <https://www.python.org/downloads/macos/> 装 3.12 的 pkg。
 
@@ -102,7 +114,19 @@ cd ai-learn-english-chrome-extension
 
 只建环境不装依赖：`./scripts/setup.sh --no-install`。
 
-### 4.3.1 顺手把两个 agent 建好（可选）
+### 4.3.1 本地语音识别（可选，推荐）
+
+字幕对齐默认用本地 faster-whisper，不消耗任何云端额度、不需要开通录音识别权限：
+
+```bash
+./.venv/bin/pip install faster-whisper
+./.venv/bin/python -c "from app.subtitles import asr; print(asr.whisper_available(), asr.resolve_engine('auto'))"
+# True whisper
+```
+
+第一次对齐会自动下载模型（`tiny.en` 约 75 MB）到 `~/.cache/huggingface/hub/`。装不上也不影响学习：把 `VOCAB_ASR_ENGINE` 设成 `ark` 就用现成的方舟音频模型分块转写，设成 `volc` 则需要单独开通 `volc.bigasr.auc_turbo`。
+
+### 4.3.2 顺手把两个 agent 建好（可选）
 
 `.env` 里已经有 API Key 的话，加上开关就能在准备环境时一起在方舟上注册 agent：
 
@@ -164,6 +188,7 @@ PowerShell（管理员）里用 winget，或去官网下安装包：
 winget install Python.Python.3.12
 winget install Git.Git
 winget install Google.Chrome
+winget install Gyan.FFmpeg      # 字幕音频校准用，可选
 ```
 
 装 Python 时**务必勾选 “Add python.exe to PATH”**。装完重开一个 PowerShell 验证：
@@ -357,5 +382,6 @@ Windows：删掉项目文件夹，再到 `shell:startup` 里删掉快捷方式�
 | 片名识别成「爱奇艺」 | [troubleshooting.md#识别到的片名是爱奇艺正版视频](troubleshooting.md#识别到的片名是爱奇艺正版视频) |
 | 端口被占 / 改端口 | [configuration.md#端口](configuration.md#端口) |
 | 想清空学习进度 | [configuration.md#数据与清理](configuration.md#数据与清理) |
+| 字幕对不上画面 / 校准没生效 | [troubleshooting.md#字幕对不上画面](troubleshooting.md#字幕对不上画面) |
 
 还搞不定就开 Issue，带上 `/health` 输出与 `__coachDebug()` 的返回。

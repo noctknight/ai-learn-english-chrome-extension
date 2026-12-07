@@ -36,6 +36,7 @@
 - **家长周报**：近 7 / 14 / 30 天的时长、句数、均分、每天明细、常错的重点词，外加**按记忆曲线算出来的下周复习计划**（每天几句复习 + 几句新内容），可复制成 Markdown；「每天新句」在设置页的周报区块里就能改，不填就按最近学习速度自动算。
 - **只有英文字幕也能学**：主字幕源没有中文字幕时退一步只用英文轨，中文释义由模型整批补齐（字幕按当前视频时长挑，两集连播的字幕不会配到单集上）。
 - **字幕按声音自动校准**：插件用 `tabCapture` 录当前标签页的声音，后端做语音识别 + 序列对齐，把字幕（含学习句）的时间轴重写到真实画面；选错集时会识别出来并拒绝硬套，而不是越校越歪。识别引擎可换：本地 faster-whisper（默认，词级、不花额度）、方舟音频模型分块、火山录音识别。
+- **校准过就不用再算**：量出来的偏移按「播放页地址 + 模型」存在本地库里（`alignment_records`），同一集第二次进来直接套用，不录音、不跑识别；换模型或换片会自然重新量，想强制重来一句话就行。
 - **全本地**：SQLite + 本地 worker 落盘，无账号、无云同步、无埋点。
 
 ## 目录
@@ -79,7 +80,7 @@ Chrome 插件 (extension/)            FastAPI (app/)                    本地�
 
 继续安装即视为你已阅读并接受 [DISCLAIMER.md](DISCLAIMER.md)（个人使用、自担风险、作者免责）。
 
-**环境要求**：macOS / Linux，Python 3.12，Chrome（或任何 Chromium 内核浏览器）。
+**环境要求**：macOS / Linux / Windows，Python 3.12，Chrome（或任何 Chromium 内核浏览器），ffmpeg（字幕音频校准要用；没有会自动退回 `imageio-ffmpeg` 自带二进制）。
 
 ```bash
 # macOS / Linux
@@ -96,6 +97,22 @@ git clone <your-fork-url> ai-learn-english-chrome-extension; cd ai-learn-english
 ```
 
 两个 `setup` 脚本都是幂等的：重复跑只补缺的东西，不会覆盖已有的 `.env` 和虚拟环境。手动装也可以（`python3.12 -m venv .venv && pip install -r requirements.txt && cp .env.example .env`）。完整的分平台步骤见 **[docs/install.md](docs/install.md)**。
+
+**字幕音频校准的依赖**（只影响「字幕对不上画面」时的自动校准，不装也能学）：
+
+```bash
+# ffmpeg：转码 + 静音切块都靠它
+brew install ffmpeg                       # macOS（Homebrew）
+winget install Gyan.FFmpeg                # Windows
+sudo apt install ffmpeg                   # Debian / Ubuntu
+
+# 本地语音识别（默认引擎，不需要任何云权限）
+pip install faster-whisper                # 进项目的 .venv 里装
+```
+
+`faster-whisper` 第一次跑会下载模型，`tiny.en` 约 75 MB，缓存在 `~/.cache/huggingface/hub/models--Systran--faster-whisper-tiny.en`；之后离线可用。装不了也不想装：`VOCAB_ASR_ENGINE=ark` 用现成的方舟 Key，或者 `volc`（需要开通 `volc.bigasr.auc_turbo`）。
+
+> 老版本 macOS（14 及更早）上 Homebrew 可能不给 ffmpeg 出 bottle，`brew install ffmpeg` 会变成源码编译（要 Xcode CLT，半小时起步）。这种机器直接下静态包更快：`curl -L -o /tmp/ffmpeg https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-darwin-arm64 && install -m 755 /tmp/ffmpeg /opt/homebrew/bin/ffmpeg`。
 
 健康检查与接口文档：
 
@@ -178,6 +195,9 @@ curl -X POST http://127.0.0.1:8000/plans/generate \
 | `VOCAB_PASS_SCORE` | `70` | 通过线（0–100） |
 | `VOCAB_DATABASE_URL` | `sqlite:///./data/vocab.db` | 数据库 |
 | `VOCAB_WORKER_ENABLED` | `true` | 学习事件异步落盘 |
+| `VOCAB_ASR_ENGINE` | `auto` | 字幕对齐的识别引擎：`whisper`（本地）/ `ark`（方舟音频模型分块）/ `volc`（火山，需开通权限）；`auto` 按可用性挑 |
+| `VOCAB_WHISPER_MODEL` | `tiny.en` | faster-whisper 模型文件；换成 `base.en` 会自动重算偏移（模型变了记录就不复用） |
+| `VOCAB_FFMPEG_PATH` | 空 | 留空则自动找 PATH、`/opt/homebrew/bin`、`/usr/local/bin`，最后用 `imageio-ffmpeg` 自带二进制 |
 
 模型分工：
 
@@ -213,6 +233,10 @@ curl -X POST http://127.0.0.1:8000/plans/generate \
 | `GET` `POST` | `/profiles` | 学习者档案列表 / 新建（第一个档案会自动认领历史计划） |
 | `GET` `PATCH` `DELETE` | `/profiles/{id}` · `/profiles/{id}/progress` | 档案详情、修改、删除，以及单个档案的学习进度 |
 | `GET` | `/profiles/{id}/report` | 家长周报：近 N 天明细 + 记忆曲线统计 + 下周复习计划 |
+| `POST` | `/subtitles/align` | 上传标签页录音做 ASR 对齐；已有记录时可省掉音频 |
+| `GET` | `/subtitles/alignment` | 查这一集量过没有（url + 模型），返回偏移 `pieces` / `offset_ms` |
+| `GET` | `/subtitles/alignments` | 本地所有校准记录 |
+| `POST` | `/subtitles/alignment/apply` · `/alignment/reset` | 只套用记录 / 丢掉记录并恢复原始时间轴 |
 | `GET` | `/version` | 版本对齐：后端版本、插件最低 / 推荐版本 |
 | `GET` | `/health` | 健康检查 |
 

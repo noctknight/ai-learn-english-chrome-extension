@@ -2,6 +2,31 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [0.7.0] - 2026-12-07
+
+### 版本
+
+- 后端 `app_version` / `recommended_extension_version`：`0.6.0` → `0.7.0`；插件 `manifest.json` 同步 `0.7.0`（有单测盯着两者一致）。
+- 本次只改了插件与后端，接口向后兼容，`min_extension_version` 仍是 `0.4.0`。
+
+### 新增
+
+- 校准记录持久化（`alignment_records` 表）：按「归一化后的播放页地址 + 模型」记录一次对齐的结果——`video_url` / `video_key`（去掉 `?vfrm=...` 跟踪参数）、`engine` / `model`（如 `whisper:tiny.en`）、`base_srt` / `aligned_srt`、分段映射 `pieces`（offset 就在 intercept 里）、每个计划对齐前的 `plan_items` 时间、被复用次数。
+- 同一集第二次进来不再重算：插件会话开始先 `GET /subtitles/alignment`，命中就 `POST /subtitles/alignment/apply` 直接套偏移，不录音、不跑 ASR，toast 显示「字幕沿用 xx 的校准（模型，残差，偏移）」；没命中才录 180 秒。
+- 新接口：`GET /subtitles/alignment`、`GET /subtitles/alignments`（列出所有记录）、`POST /subtitles/alignment/apply`（只套用）、`POST /subtitles/alignment/reset`（删记录并恢复原始时间轴）。
+- `POST /subtitles/align` 新增 `video_url` / `force` 字段，`audio` 变为可选（有记录时可以不传）；响应新增 `model` / `record_id` / `video_key` / `cached` 与 `items`（改写后的绝对时间）。
+- 插件控制台 `__coachRecalibrate()`：忽略已有记录，重新录 180 秒校准（换了清晰度 / 片源时用）。
+
+### 修复
+
+- 重复对齐不再叠加偏移：重算一律从 `*_aligned.srt` 剥回的原始字幕出发，前端改为按 `items` 的绝对时间覆盖本地句子，而不是再算一遍映射。
+- 同一部片的多个计划共用一条记录时，各自的原始时间按 `plan_id` 分开存；旧库没有基线时用仿射逆变换把当前时间反推回原始时间。
+- ffmpeg 查找增加 `/opt/homebrew/bin`、`/usr/local/bin`：launchd 启动的进程拿不到 shell 的 PATH，以前明明装了 Homebrew ffmpeg 仍会退回 `imageio-ffmpeg`。
+
+### 安装
+
+- README / `docs/install.md` 的安装章节补上 ffmpeg（`brew install ffmpeg` / `winget install Gyan.FFmpeg` / 静态包兜底）与 `faster-whisper`；`scripts/setup.sh` / `setup.ps1` 会顺手装 faster-whisper（失败不阻断）、并提示 ffmpeg 是否就位。
+
 ## [Unreleased]
 
 ### 版本

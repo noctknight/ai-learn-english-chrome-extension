@@ -15,7 +15,7 @@ function stopRecording() {
 }
 
 async function startAlign(payload) {
-  const { streamId, planId, apiBase, profileId, seconds } = payload;
+  const { streamId, planId, videoUrl, force, apiBase, profileId, seconds } = payload;
   chunks = [];
 
   const stream = await navigator.mediaDevices.getUserMedia({
@@ -38,6 +38,8 @@ async function startAlign(payload) {
       const blob = new Blob(chunks, { type: "audio/webm" });
       const form = new FormData();
       form.append("plan_id", String(planId));
+      if (videoUrl) form.append("video_url", videoUrl);
+      if (force) form.append("force", "true");
       form.append("audio", blob, "tab-audio.webm");
       const headers = {};
       if (profileId) headers["X-Profile-Id"] = String(profileId);

@@ -56,8 +56,26 @@ if [ "$DO_INSTALL" = "1" ]; then
   say "安装依赖（requirements.txt）"
   ./.venv/bin/python -m pip install --upgrade pip >/dev/null
   ./.venv/bin/python -m pip install -r requirements.txt
+  # 本地语音识别（字幕音频校准的默认引擎）：装不上不算失败，后端会自动退到方舟分块 / 火山
+  if ./.venv/bin/python -c "import faster_whisper" >/dev/null 2>&1; then
+    say "faster-whisper 已安装（字幕对齐走本地 whisper）"
+  else
+    say "安装 faster-whisper（本地转写，首次对齐会下载约 75MB 的 tiny.en 模型）"
+    ./.venv/bin/python -m pip install faster-whisper >/dev/null 2>&1 \
+      && say "faster-whisper 装好了" \
+      || warn "faster-whisper 没装上，不影响学习：设 VOCAB_ASR_ENGINE=ark 用方舟，或稍后 pip install faster-whisper"
+  fi
 else
   warn "跳过了依赖安装（--no-install）"
+fi
+
+# 3.5 ffmpeg（可选，字幕音频校准的转码）
+if command -v ffmpeg >/dev/null 2>&1; then
+  say "ffmpeg: $(command -v ffmpeg)"
+elif [ -x /opt/homebrew/bin/ffmpeg ] || [ -x /usr/local/bin/ffmpeg ]; then
+  say "ffmpeg 已安装（不在当前 PATH，后端会自己找到）"
+else
+  warn "没装 ffmpeg：字幕音频校准会退回 imageio-ffmpeg 自带二进制；想要完整功能装一个：brew install ffmpeg"
 fi
 
 # 4. .env

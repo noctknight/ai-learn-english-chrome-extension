@@ -474,6 +474,37 @@
     };
   }
 
+  // 用后端返回的绝对时间覆盖本地 items：不要在前端再做一次映射，
+  // 否则「本来就对齐过」的计划会被叠两遍偏移
+  function applyAlignmentItems(items, pieces) {
+    const byId = new Map((items || []).map((it) => [Number(it.id), it]));
+    if (byId.size) {
+      state.items.forEach((it) => {
+        const hit = byId.get(Number(it.id));
+        if (!hit) return;
+        it.start_ms = Math.max(0, Number(hit.start_ms));
+        it.end_ms = Math.max(it.start_ms + 100, Number(hit.end_ms));
+      });
+    } else if (Array.isArray(pieces) && pieces.length) {
+      // 兼容旧后端：只有映射没有绝对时间
+      const mapTime = makeTimeMapper(pieces);
+      state.items.forEach((it) => {
+        const s = Math.max(0, mapTime(it.start_ms));
+        it.start_ms = s;
+        it.end_ms = Math.max(s + 100, mapTime(it.end_ms));
+      });
+    }
+    if (state.activeItem) {
+      const cur = state.items.find((i) => i.id === state.activeItem.id);
+      if (cur) Object.assign(state.activeItem, { start_ms: cur.start_ms, end_ms: cur.end_ms });
+    }
+    renderNext();
+  }
+
+  function videoUrlKey() {
+    return location.href.split("#")[0];
+  }
+
   // 后端对齐结果回来时，本地缓存的 items 按同一映射即时改写
   chrome.runtime.onMessage.addListener((msg) => {
     if (msg.type !== "ALIGN_RESULT") return;
@@ -482,32 +513,80 @@
       return;
     }
     const d = msg.data;
-    if (!d || !Array.isArray(d.pieces) || !d.pieces.length) return;
-    const mapTime = makeTimeMapper(d.pieces);
-    state.items.forEach((it) => {
-      const s = Math.max(0, mapTime(it.start_ms));
-      it.start_ms = s;
-      it.end_ms = Math.max(s + 100, mapTime(it.end_ms));
-    });
-    if (state.activeItem) {
-      const cur = state.items.find((i) => i.id === state.activeItem.id);
-      if (cur) Object.assign(state.activeItem, { start_ms: cur.start_ms, end_ms: cur.end_ms });
-    }
-    renderNext();
+    if (!d || (!Array.isArray(d.items) && !(d.pieces || []).length)) return;
+    applyAlignmentItems(d.items, d.pieces);
+    // 本地再留一份：断网 / 后端换库时也能看到「这集量过」
+    try {
+      chrome.storage.local.set({
+        [`align:${d.plan_id}`]: {
+          videoUrl: videoUrlKey(),
+          model: d.model || "",
+          pieces: d.pieces,
+          median_residual_ms: d.median_residual_ms,
+          confidence: d.confidence,
+          at: Date.now(),
+        },
+      });
+    } catch (e) { /* ignore */ }
     showToast(
       `字幕已按声音校准（${d.segments} 段，残差 ${d.median_residual_ms}ms，置信度 ${Math.round(d.confidence * 100)}%）`,
       "ok"
     );
   });
 
-  async function startTabAlignment(planId) {
+  async function startTabAlignment(planId, videoUrl, force = false) {
     try {
-      const r = await send({ type: "ALIGN_TAB", planId, seconds: 180 });
+      const r = await send({ type: "ALIGN_TAB", planId, videoUrl, force, seconds: 180 });
       if (r && !r.ok) console.warn("tab align skipped:", r.error);
     } catch (e) {
       console.warn("tab align failed:", e);
     }
   }
+
+  // 进课程先看这一集量过没有：量过就直接套偏移，一次 ASR 都不用跑
+  async function syncAlignment(planId) {
+    const videoUrl = videoUrlKey();
+    let rec = null;
+    try {
+      const r = await send({ type: "GET_ALIGNMENT", planId, videoUrl });
+      if (r && r.ok && r.data && r.data.found) rec = r.data;
+    } catch (e) {
+      console.warn("alignment lookup failed:", e);
+    }
+    if (!rec) {
+      await startTabAlignment(planId, videoUrl);
+      return;
+    }
+    // 记录是「这一集 + 这个模型」的；当前计划的 items 可能还是原始时间，
+    // 让后端按记录重写一遍（幂等），拿回本次真正生效的映射
+    let items = null;
+    let pieces = rec.pieces;
+    try {
+      const a = await send({ type: "APPLY_ALIGNMENT", planId, videoUrl });
+      if (a && a.ok && a.data) {
+        items = a.data.items || null;
+        if (Array.isArray(a.data.pieces) && a.data.pieces.length) pieces = a.data.pieces;
+      }
+    } catch (e) {
+      console.warn("apply cached alignment failed:", e);
+    }
+    // 后端没给绝对时间时（老版本 / 请求失败）退回按映射换算
+    applyAlignmentItems(items, items ? null : pieces);
+    const when = rec.updated_at ? rec.updated_at.slice(5, 16).replace("T", " ") : "";
+    showToast(
+      `字幕沿用 ${when} 的校准（${rec.model}，残差 ${rec.median_residual_ms}ms` +
+        (rec.offset_ms == null ? "" : `，偏移 ${(rec.offset_ms / 1000).toFixed(1)}s`) + "）",
+      "ok"
+    );
+  }
+
+  // 想重新量一遍（换了清晰度 / 片源对不上）：控制台执行 __coachRecalibrate()
+  window.__coachRecalibrate = () => {
+    if (!state.planId) return "还没有进入计划";
+    startTabAlignment(state.planId, videoUrlKey(), true);
+    showToast("正在重新录制并校准（约 3 分钟）…");
+    return "started";
+  };
 
   // ---------- 贾维斯式光球 ----------
   // 等待（用户看视频）= 绕中心慢速自转；讲解（插件在说话）= 随音量向外律动；
@@ -2442,8 +2521,8 @@
     }
     state.sessionId = s.data.session_id;
     state.items = s.data.items;
-    // 后台录当前标签页的声音，ASR 对齐后把映射推回来；不阻塞学习流程
-    startTabAlignment(planId);
+    // 有校准记录就直接套用；没有才后台录一段声音对齐（都不阻塞学习流程）
+    syncAlignment(planId);
     state.windowMinutes = decision.minutes || 0;
     if (s.data.window_start_ms != null && s.data.window_end_ms != null) {
       state.window = { start: s.data.window_start_ms, end: s.data.window_end_ms };

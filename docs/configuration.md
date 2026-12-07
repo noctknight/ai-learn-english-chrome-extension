@@ -27,22 +27,37 @@ cp .env.example .env
 | `VOCAB_SUBTITLE_API_BASE` | `https://api.thesubtitledb.org` | 字幕公开 API |
 | `VOCAB_SUBTITLE_DIR` | `./subtitles` | 字幕缓存目录 |
 | `VOCAB_WORKER_ENABLED` | `true` | 学习事件异步落盘到 `data/events/` |
-| `VOCAB_APP_VERSION` | `0.6.0` | 后端版本，`/version` 与 OpenAPI 的 `version` 都用它 |
+| `VOCAB_APP_VERSION` | `0.7.0` | 后端版本，`/version` 与 OpenAPI 的 `version` 都用它 |
 | `VOCAB_MIN_EXTENSION_VERSION` | `0.4.0` | 插件低于它直接被拦（接口不兼容时的硬闸） |
-| `VOCAB_RECOMMENDED_EXTENSION_VERSION` | `0.6.0` | 插件低于它只软提示可更新；**必须等于 `extension/manifest.json` 的 `version`**，有单测盯着 |
+| `VOCAB_RECOMMENDED_EXTENSION_VERSION` | `0.7.0` | 插件低于它只软提示可更新；**必须等于 `extension/manifest.json` 的 `version`**，有单测盯着 |
 | `VOCAB_ASR_ENGINE` | `auto` | 对齐用的语音识别引擎：`whisper`（本地，首选）/ `ark`（方舟音频模型分块）/ `volc`（火山录音识别）；`auto` 按可用性依次挑 |
 | `VOCAB_WHISPER_MODEL` | `tiny.en` | faster-whisper 模型；对齐只求词对得上，`tiny.en` 比 `small.en` 快一倍，要更准可换 `base.en` / `small.en` |
 | `VOCAB_WHISPER_DEVICE` / `VOCAB_WHISPER_COMPUTE_TYPE` / `VOCAB_WHISPER_BEAM_SIZE` | `auto` / `int8` / `1` | 设备不可用会自动退回 CPU |
 | `VOCAB_ARK_ASR_CHUNK_SECONDS` / `VOCAB_ARK_ASR_MAX_CHUNKS` | `20` / `24` | 方舟分块转写的块长与块数上限 |
-| `VOCAB_FFMPEG_PATH` | 空 | 找不到 ffmpeg 时指定；留空则按 PATH → `imageio-ffmpeg` 自带二进制 |
+| `VOCAB_FFMPEG_PATH` | 空 | 指定 ffmpeg；留空则按 PATH → `/opt/homebrew/bin` `/usr/local/bin` → `imageio-ffmpeg` 自带二进制（launchd 启动的进程没有 shell 的 PATH，所以会主动探这两个目录） |
 | `VOCAB_SPEECH_BASE_URL` | `https://openspeech.bytedance.com` | 录音文件极速识别服务域名 |
-| `VOCAB_SPEECH_API_KEY` | 空 | 新版控制台 App Key，字幕音频对齐用；留空则 `/subtitles/align` 不可用 |
+| `VOCAB_SPEECH_API_KEY` | 空 | 新版控制台 App Key（只有 `volc` 引擎用）；留空不影响 whisper / ark |
 | `VOCAB_SPEECH_APP_ID` / `VOCAB_SPEECH_ACCESS_KEY` | 空 | 旧版控制台的两个头，与 App Key 二选一 |
 | `VOCAB_SPEECH_RESOURCE_ID` | `volc.bigasr.auc_turbo` | 极速识别资源 id |
 | `VOCAB_SPEECH_TIMEOUT_SECONDS` | `180` | 单次识别超时 |
 | `VOCAB_ALIGN_MIN_ANCHORS` | `12` | 锚点少于该数拒绝改写时间轴 |
 | `VOCAB_ALIGN_GOOD_CONFIDENCE` | `0.8` | 「校准成功」的置信度阈值 |
 | `VOCAB_TTS_MODEL` / `VOCAB_TTS_VOICE` / `VOCAB_TTS_FORMAT` | `doubao-seed-tts` / `zh_female_vv_uranus_bigtts` / `mp3` | 预留字段；当前账号 `/audio/speech` 不可用，实际 TTS 在插件里用浏览器语音合成 |
+
+### 校准记录（字幕偏移）
+
+字幕对齐量出来的结果不重复算：按「归一化后的播放页地址 + 模型」存进 `alignment_records` 表。
+
+| 列 | 内容 |
+|---|---|
+| `video_url` / `video_key` | 爱奇艺播放页原地址 / 去掉 query、hash 后的键（`?vfrm=...` 这类跟踪参数每次不同，不参与判断） |
+| `engine` / `model` | 实际用的引擎与模型文件，如 `whisper` / `whisper:tiny.en`、`ark` / `ark:doubao-seed-2-1-lite-260915` |
+| `base_srt` / `aligned_srt` | 对齐前 / 后的字幕；重算一律从 base 出发，不会叠两遍 |
+| `pieces_json` | 分段仿射参数 `[(lo, hi, slope, intercept)]`，offset 就在 intercept 里 |
+| `original_items_json` | 每个计划对齐前的 `plan_items` 时间，按 `plan_id` 分开存，用于恢复 / 跨计划复用 |
+| `applied_count` | 之后被复用了多少次 |
+
+换了 `VOCAB_WHISPER_MODEL`（`tiny.en` → `base.en`）或换了引擎，`model` 就变了，等于自动作废、下次重新量。想手动重来：插件控制台 `__coachRecalibrate()`，或 `POST /subtitles/alignment/reset`。
 
 ## 模型分工
 

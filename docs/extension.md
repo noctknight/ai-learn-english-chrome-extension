@@ -175,12 +175,23 @@ idle ──到句尾──> speaking（示范英文/中文）
 
 ## 字幕音频对齐（ASR 对齐）
 
-会话开始后 `content.js` 非阻塞地发 `ALIGN_TAB`，整条链路在后台跑，不打断学习：
+会话开始后 `content.js` 非阻塞地跑 `syncAlignment(planId)`，整条链路在后台，不打断学习：
 
-1. `background.js` 调 `chrome.tabCapture.getMediaStreamId({ targetTabId })` 拿到标签音频流 id（该 API 只能在 service worker 里调）；
-2. 确保 offscreen 文档存在（`chrome.offscreen.createDocument`，reason `USER_MEDIA`），把流 id 发 `START_ALIGN` 给它；
-3. `offscreen.js` 里 `getUserMedia`（`chromeMediaSource: "tab"`）+ `MediaRecorder`（webm/opus，1 秒一片），录 180 秒后直接 `POST /subtitles/align`（service worker 没有 DOM，录音和 FormData 都只能在 offscreen 里做）；
-4. 后端把 `ALIGN_RESULT` 经 service worker 转发回内容脚本：成功就按响应里的 `pieces` 重写本地 `state.items` 的时间戳并弹 toast，失败弹红色 toast，原时间轴不动。
+1. 先 `GET /subtitles/alignment?plan_id=&video_url=<当前页面地址>`（消息 `GET_ALIGNMENT`）。**量过就直接套用**：`POST /subtitles/alignment/apply` 让后端按记录重写 SRT 与 `plan_items`，响应里的 `items` 按 id 覆盖本地 `state.items`，toast 显示「字幕沿用 12-07 11:20 的校准（whisper:tiny.en，残差 120ms，偏移 3.0s）」。这一步不录音、不跑 ASR。
+2. 没量过才录：`background.js` 调 `chrome.tabCapture.getMediaStreamId({ targetTabId })` 拿标签音频流 id（该 API 只能在 service worker 里调）；
+3. 确保 offscreen 文档存在（`chrome.offscreen.createDocument`，reason `USER_MEDIA`），把流 id、`planId`、`videoUrl` 发 `START_ALIGN` 给它；
+4. `offscreen.js` 里 `getUserMedia`（`chromeMediaSource: "tab"`）+ `MediaRecorder`（webm/opus，1 秒一片），录 180 秒后直接 `POST /subtitles/align`（service worker 没有 DOM，录音和 FormData 都只能在 offscreen 里做）；
+5. 后端把 `ALIGN_RESULT` 经 service worker 转发回内容脚本：成功就按响应里的 `items`（绝对时间）覆盖本地句子、弹绿色 toast，失败弹红色 toast，原时间轴不动。
+
+> 前端只做「按 id 覆盖绝对时间」，不再自己算映射——否则计划本来就对齐过时，偏移会叠两遍。
+
+**已经量过的不再重算**：记录按「归一化后的播放页地址（去掉 `?vfrm=...` 这类跟踪参数）+ 模型」存在后端的 `alignment_records` 表。换了 `VOCAB_WHISPER_MODEL` / 换了引擎，`model` 变了就自动作废重新量；同一部片的另一个计划复用同一条记录时，各自的原始时间按 `plan_id` 分开存，互不影响。
+
+想强制重来：在播放页控制台执行
+
+```js
+__coachRecalibrate()   // 忽略已有记录，重新录 180 秒并校准
+```
 
 注意点：
 

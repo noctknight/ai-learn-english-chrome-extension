@@ -181,9 +181,13 @@
 | 字段 | 说明 |
 |---|---|
 | `plan_id` | 要校准的学习计划 id |
-| `audio` | 当前标签页的录音（webm/opus/wav/mp3，≤100MB；插件录的是 240 秒标签音频） |
+| `audio` | 当前标签页的录音（webm/opus/wav/mp3，≤100MB；插件录的是 180 秒标签音频）。**已有校准记录时可以不带** |
+| `video_url` | 播放页地址，作为记录的键（只取 `scheme://host/path`，query/hash 会去掉） |
+| `force` | `true` = 忽略已有记录重新识别 |
 
-后端流程：ffmpeg 转 16kHz 单声道 wav → 语音识别出词级时间戳 → SRT 文本与 ASR 词序列做带状 DP 对齐 → 鲁棒拟合分段仿射映射 → 重写 SRT 与 `plan_items` 时间戳。
+后端流程：ffmpeg 转 16kHz 单声道 wav → 语音识别出词级时间戳 → SRT 文本与 ASR 词序列做带状 DP 对齐 → 鲁棒拟合分段仿射映射 → 重写 SRT 与 `plan_items` 时间戳 → 按「`video_url` + 模型」写入 `alignment_records`。
+
+同一集第二次进来（`video_url` 归一化后相同、模型没换）直接复用记录：不录音、不跑 ASR，`cached: true`，并且**重算永远从 `*_aligned.srt` 剥回的原始字幕出发**，不会把偏移叠两遍。
 
 识别引擎按 `VOCAB_ASR_ENGINE` 选（响应里的 `engine` 会告诉你实际用了哪个）：
 
@@ -203,17 +207,65 @@
   "segments": 1,
   "matched_tokens": 89,
   "median_residual_ms": 120,
+  "engine": "whisper",
+  "model": "whisper:tiny.en",
+  "record_id": 3,
+  "video_key": "https://www.iqiyi.com/v_abc123.html",
+  "cached": false,
   "pieces": [
     {"lo": 0, "hi": 1320000, "slope": 1.0, "intercept": 3000.0}
-  ]
+  ],
+  "items": [{"id": 41, "start_ms": 3000, "end_ms": 8000}]
 }
 ```
 
-`pieces` 是分段映射（真实时间 = `slope × 字幕时间 + intercept`），插件拿它把本地缓存的句子即时改写。失败情况：
+`pieces` 是分段映射（真实时间 = `slope × 字幕时间 + intercept`），排查用；`items` 是改写后 `plan_items` 的绝对时间，插件直接按 id 覆盖，不再自己做一次映射。
+
+失败情况：
 
 - `422`：锚点不足或匹配率过低，字幕和当前视频不是同一集（`detail` 带原因，原字幕不动）；
 - `502`：语音识别调用失败，`detail` 带火山返回的 code / logid；
-- `400`：音频为空或 ffmpeg 转码失败。
+- `400`：没有校准记录又没上传音频，或音频为空 / ffmpeg 转码失败。
+
+### `GET /subtitles/alignment`
+
+`?plan_id=6&video_url=https://www.iqiyi.com/v_xxx.html[&model=whisper:tiny.en]`
+
+查这一集量过没有。`model` 省略时用当前配置算出来的（如 `whisper:tiny.en`）。命中返回整条记录：
+
+```json
+{
+  "found": true,
+  "id": 3,
+  "video_key": "https://www.iqiyi.com/v_abc123.html",
+  "engine": "whisper",
+  "model": "whisper:tiny.en",
+  "offset_ms": 3000,
+  "pieces": [{"lo": 0, "hi": 1320000, "slope": 1.0, "intercept": 3000.0}],
+  "confidence": 0.97,
+  "median_residual_ms": 120,
+  "applied_count": 2,
+  "updated_at": "2026-12-07T11:20:05"
+}
+```
+
+没量过返回 `{"found": false, ...}`。单段映射时 `offset_ms` 就是整体平移量（正数 = 字幕要往后推）。
+
+### `POST /subtitles/alignment/apply`
+
+`multipart/form-data`：`plan_id` / `video_url` / `model`（后两个可空）。
+
+只套记录、不碰音频：按记录重写 SRT 和 `plan_items`，`applied_count + 1`，返回同 `/align` 的 `cached: true` 结果。计划的时间轴还是原始值时也能直接套（基线按记录里存的还原，冲突时用仿射逆变换反推）。没有记录返回 `404`。
+
+### `GET /subtitles/alignments`
+
+`?plan_id=6&limit=20` 列出本地所有校准记录（新→旧），回答「哪一集、用哪个模型、量出了多少偏移」。
+
+### `POST /subtitles/alignment/reset`
+
+`multipart/form-data`：`plan_id` / `video_url` / `model` / `all_models=true`。
+
+删掉记录并把 `plan.subtitle_path` 和 `plan_items` 时间恢复成对齐前，下次进来会重新录一遍。
 
 ## 学习者档案
 

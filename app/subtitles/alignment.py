@@ -250,7 +250,26 @@ def align(cues: list[dict], words: list[ASRWord], *, min_anchors: int = 12) -> A
     # 部分音频（只录了前几分钟）时原始 ratio 天然偏低，按「音频覆盖范围内的 token」折算
     covered = sum(1 for t in srt_tokens if t[1] <= asr_tokens[-1][2])
     effective_ratio = matched / max(1, min(len(srt_tokens), covered or len(srt_tokens)))
-    confidence = effective_ratio * max(0.5, min(1.0, 1.0 - med_res / 3_000.0))
+    confidence = min(1.0, effective_ratio) * max(0.5, min(1.0, 1.0 - med_res / 3_000.0))
+
+    # 真实错位只有 24/25 fps（slope≈0.96）或轻微加速（≈1.04）这种量级。
+    # slope 离谱说明锚点的 x 几乎重合（字幕时间戳本身坏了 / 被压成一秒内），
+    # 这种拟合拿去改时间轴只会把字幕全推到片头，必须拒绝。
+    bad_seg = next((p for p in pieces if not 0.85 <= p[2] <= 1.20), None)
+    if bad_seg is not None:
+        return AlignmentReport(
+            False,
+            confidence=confidence,
+            matched_tokens=matched,
+            srt_tokens=len(srt_tokens),
+            match_ratio=ratio,
+            median_residual_ms=med_res,
+            likely_wrong_episode=False,
+            reason=(
+                f"拟合出的时间缩放 slope={bad_seg[2]:.2f} 不合理（正常 0.96 / 1.04 量级），"
+                "字幕时间戳可能本身就有问题"
+            ),
+        )
 
     if effective_ratio < 0.35:
         return AlignmentReport(

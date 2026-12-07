@@ -17,6 +17,25 @@
 - 点面板「换一部片」手输正确片名重新匹配；
 - 或点「刷新片名，重新识别」再读一次。
 
+## 字幕对不上画面
+
+字幕对齐是「录一段标签页声音 → 本地 whisper 转写 → 与字幕文本做序列对齐 → 按拟合出的偏移重写时间轴」，所以先分两种情况：
+
+1. **面板提示「字幕沿用 xx 的校准」但画面还是不对** —— 说明这一集量的偏移不合适（常见于换了清晰度、换了片源，或上次录的时候音轨是配音版）。控制台执行 `__coachRecalibrate()` 重新录一遍；不想保留旧记录也可以 `curl -X POST http://127.0.0.1:8000/subtitles/alignment/reset -F plan_id=<id> -F video_url=<当前页面地址> -F all_models=true`，会把时间轴恢复成原始字幕。
+2. **一直没弹校准提示** —— 看日志 `/tmp/ai-coach.log`：
+   - `没有可用的语音识别引擎`：`./.venv/bin/pip install faster-whisper`，或 `.env` 里设 `VOCAB_ASR_ENGINE=ark`；
+   - `找不到 ffmpeg`：`brew install ffmpeg`，或 `pip install imageio-ffmpeg`（后端会自动用它的二进制）；
+   - `字幕和当前视频不是同一集`（HTTP 422）：片子对上了但字幕集数错，换字幕源 / 重新生成计划；
+   - 状态全是 `whisper` 但 60 秒以上没返回：正常，`tiny.en` 大约 2 倍实时，180 秒录音要 80~90 秒。
+
+已经量过的片子可以直接看记录，不用猜：
+
+```bash
+curl -s "http://127.0.0.1:8000/subtitles/alignments?limit=5" | python3 -m json.tool
+```
+
+`offset_ms` 是单段映射时的整体平移量（正数 = 字幕要往后推），`model` 说明用的是哪个模型文件，`applied_count` 是后来复用了几次。
+
 ## 暂停点偏早/偏晚
 
 字幕版本和片源不匹配。两种处理：

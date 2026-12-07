@@ -63,6 +63,12 @@ if ($NoInstall) {
     & $venvPy -m pip install --upgrade pip | Out-Null
     & $venvPy -m pip install -r requirements.txt
     if ($LASTEXITCODE -ne 0) { Die "依赖安装失败，检查网络或换国内镜像：pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple" }
+    # 本地语音识别（字幕音频校准默认引擎）：装不上不算失败，后端会退到方舟分块
+    if (-not (& $venvPy -c "import faster_whisper" 2>$null)) {
+        Say "安装 faster-whisper（本地转写，首次对齐下载约 75MB 模型）"
+        & $venvPy -m pip install faster-whisper | Out-Null
+        if ($LASTEXITCODE -ne 0) { Warn "faster-whisper 没装上，不影响学习：设 VOCAB_ASR_ENGINE=ark 用方舟" }
+    }
 }
 
 # 4. .env

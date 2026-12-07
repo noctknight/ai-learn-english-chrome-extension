@@ -102,3 +102,12 @@ def test_transcript_similarity_distinguishes_versions():
     a = "the quick brown fox jumps over the lazy dog"
     assert al.transcript_similarity(a, a) > 0.99
     assert al.transcript_similarity(a, "rocket leaves orbit at dawn") < 0.35
+
+
+def test_rejects_absurd_slope_when_cue_times_collapsed():
+    """字幕时间戳本身坏掉（多条 cue 挤在同一秒）时，拟合出 slope≈900 不能硬套。"""
+    cues = _make_cues(_POOL, count=40, gap=2, dur=1)   # 全部挤在 80ms 内
+    words = _make_words(cues, lambda t: t * 300, upto=40)  # 真实语音铺开成几十秒
+    rep = al.align(cues, words)
+    assert not rep.applied
+    assert "slope" in rep.reason

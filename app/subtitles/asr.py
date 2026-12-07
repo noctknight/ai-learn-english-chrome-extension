@@ -173,7 +173,12 @@ def transcribe_whisper(wav_bytes: bytes) -> ASRResult:
 # ---------- 方舟音频模型（分块）：没有火山录音识别权限时的替代 ----------
 
 def ffmpeg_bin() -> str:
-    """找 ffmpeg：配置优先，其次是 PATH，最后用 pip 装的 imageio-ffmpeg 自带二进制。"""
+    """找 ffmpeg：配置优先 → PATH → 常见安装位置 → pip 装的 imageio-ffmpeg 自带二进制。
+
+    launchd / 双击启动的进程拿不到 shell 的 PATH（不包含 /opt/homebrew/bin），
+    所以 Homebrew 的 ffmpeg 要单独探一下，否则明明装了还会退到 imageio-ffmpeg。
+    """
+    import os
     import shutil
 
     if settings.ffmpeg_path:
@@ -181,6 +186,9 @@ def ffmpeg_bin() -> str:
     found = shutil.which("ffmpeg")
     if found:
         return found
+    for cand in ("/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg"):
+        if os.path.isfile(cand) and os.access(cand, os.X_OK):
+            return cand
     try:
         import imageio_ffmpeg
 

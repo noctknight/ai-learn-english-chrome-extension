@@ -254,3 +254,38 @@ class SentenceReview(Base):
     last_score: Mapped[int] = mapped_column(Integer, default=0)
     last_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     due_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, index=True)
+
+
+class AlignmentRecord(Base):
+    """字幕-音频校准结果：按「视频地址 + 识别模型」存一份，下次直接套用映射，不再重录重算。
+
+    一条记录 = 一次成功的 ASR 对齐：
+    - `video_url` / `video_key`：爱奇艺播放页地址（key 去掉 query/hash，作为唯一键）
+    - `engine` / `model`：用的哪个引擎、哪个模型文件（如 whisper:tiny.en）
+    - `base_srt` / `aligned_srt`：对齐前 / 对齐后的字幕，重算一律从 base 出发，避免二次叠加
+    - `pieces_json`：分段仿射参数 [(lo, hi, slope, intercept), ...]，offset 就在这
+    - `original_items_json`：对齐前 plan_items 的时间，用于「恢复原始时间轴」
+    """
+
+    __tablename__ = "alignment_records"
+    __table_args__ = (UniqueConstraint("video_key", "model", name="uq_alignment_target"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    plan_id: Mapped[int | None] = mapped_column(ForeignKey("learning_plans.id"), nullable=True, index=True)
+    video_url: Mapped[str] = mapped_column(String(1024), default="")
+    video_key: Mapped[str] = mapped_column(String(512), default="", index=True)
+    engine: Mapped[str] = mapped_column(String(32), default="")
+    model: Mapped[str] = mapped_column(String(128), default="")
+    base_srt: Mapped[str] = mapped_column(String(512), default="")
+    aligned_srt: Mapped[str] = mapped_column(String(512), default="")
+    pieces_json: Mapped[str] = mapped_column(Text, default="[]")
+    original_items_json: Mapped[str] = mapped_column(Text, default="[]")
+
+    confidence: Mapped[float] = mapped_column(Float, default=0.0)
+    median_residual_ms: Mapped[int] = mapped_column(Integer, default=0)
+    matched_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    segments: Mapped[int] = mapped_column(Integer, default=1)
+    applied_count: Mapped[int] = mapped_column(Integer, default=0)      # 之后被复用了多少次
+
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), index=True)

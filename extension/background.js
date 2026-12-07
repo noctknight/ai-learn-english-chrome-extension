@@ -231,11 +231,41 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           type: "START_ALIGN",
           streamId,
           planId: msg.planId,
+          videoUrl: msg.videoUrl || "",
+          force: Boolean(msg.force),
           apiBase: base,
           profileId,
           seconds: msg.seconds || 240,
         });
         return sendResponse({ ok: true, data: { started: true } });
+      }
+      if (msg.type === "GET_ALIGNMENT") {
+        // 这一集量过没有？命中就把上次的偏移直接套用，不再录音跑 ASR
+        const q = new URLSearchParams({ plan_id: String(msg.planId) });
+        if (msg.videoUrl) q.set("video_url", msg.videoUrl);
+        if (msg.model) q.set("model", msg.model);
+        return sendResponse({ ok: true, data: await apiFetch(`/subtitles/alignment?${q}`) });
+      }
+      if (msg.type === "APPLY_ALIGNMENT") {
+        // 记录在库里、但当前计划的时间轴可能还是原始的：让后端重写一遍 SRT 和 items
+        const form = new FormData();
+        form.append("plan_id", String(msg.planId));
+        if (msg.videoUrl) form.append("video_url", msg.videoUrl);
+        if (msg.model) form.append("model", msg.model);
+        return sendResponse({ ok: true, data: await apiFetch("/subtitles/alignment/apply", {
+          method: "POST",
+          body: form,
+        }) });
+      }
+      if (msg.type === "RESET_ALIGNMENT") {
+        const form = new FormData();
+        form.append("plan_id", String(msg.planId));
+        if (msg.videoUrl) form.append("video_url", msg.videoUrl);
+        form.append("all_models", "true");
+        return sendResponse({ ok: true, data: await apiFetch("/subtitles/alignment/reset", {
+          method: "POST",
+          body: form,
+        }) });
       }
       if (msg.type === "HEALTH") {
         return sendResponse({ ok: true, data: await apiFetch("/health") });
