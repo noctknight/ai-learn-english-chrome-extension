@@ -2087,6 +2087,14 @@
     return send({ type: "OPEN_EXTENSIONS" });
   }
 
+  // Edge 的扩展管理页是 edge://extensions，文案里别硬写 chrome://（用户会照着输）
+  function extensionsUrl() {
+    const ua = navigator.userAgent;
+    if (/\bEdg\//.test(ua)) return "edge://extensions";
+    if (/\bOPR\//.test(ua)) return "opera://extensions";
+    return "chrome://extensions";
+  }
+
   async function fetchVersion() {
     const r = await send({ type: "VERSION" });
     if (!r || !r.ok || !r.data) return null;
@@ -2110,7 +2118,7 @@
         "插件和后端的接口对不上，这一版先不学习。";
       $("verHow").innerHTML =
         "更新方法：<br>" +
-        "1. 点下面的「打开扩展管理页」（或手动在地址栏输入 <b>chrome://extensions</b>）；<br>" +
+        `1. 点下面的「打开扩展管理页」（或手动在地址栏输入 <b>${extensionsUrl()}</b>）；<br>` +
         "2. 找到「AI 英语跟读教练」，点卡片右下角的刷新按钮；<br>" +
         "3. 回到这个页面按 F5 刷新。";
       $("verErr").textContent = "";
@@ -2124,8 +2132,7 @@
           $("verErr").textContent = "";
           close("opened");
         } else {
-          $("verErr").textContent =
-            "浏览器没让自动打开：请复制 chrome://extensions 到地址栏，回车后点插件的刷新按钮。";
+          $("verErr").textContent = `浏览器没让自动打开：请复制 ${extensionsUrl()} 到地址栏，回车后点插件的刷新按钮。`;
         }
       };
       $("verSkip").onclick = () => close("skip");
@@ -2455,9 +2462,10 @@
       $("title").textContent = title || "跟读教练";
       const reload = '<div class="fixRow"><button class="ghost" data-reload="1">刷新片名，重新识别</button></div>';
       if (offline) {
-        $("sub").textContent = "连不上本地服务 127.0.0.1:8000";
+        $("sub").textContent = "连不上本地服务（后端没启动？）";
         $("idle").innerHTML =
-          "先启动后端：cd ~/git/ai-learning-api && ./scripts/dev.sh" + reload;
+          "先启动后端：在项目目录跑 <b>./scripts/dev.sh</b>（Windows：<b>.\\scripts\\dev.ps1</b>），" +
+          "端口插件会自己发现；常驻用 <b>service.sh install</b> / <b>service.ps1 install</b>。" + reload;
       } else {
         $("sub").textContent = title ? `没匹配到「${title}」的学习计划` : "没识别出片名";
         $("idle").innerHTML =

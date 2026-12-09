@@ -80,13 +80,13 @@ Chrome 插件 (extension/)            FastAPI (app/)                    本地�
 
 继续安装即视为你已阅读并接受 [DISCLAIMER.md](DISCLAIMER.md)（个人使用、自担风险、作者免责）。
 
-**环境要求**：macOS / Linux / Windows，Python 3.12，Chrome（或任何 Chromium 内核浏览器），ffmpeg（字幕音频校准要用；没有会自动退回 `imageio-ffmpeg` 自带二进制）。
+**环境要求**：macOS / Linux / Windows，Python 3.12，Chrome 或 Edge（任何 Chromium 内核浏览器都行），ffmpeg（字幕音频校准要用；没有会自动退回 `imageio-ffmpeg` 自带二进制）。
 
 ```bash
 # macOS / Linux
 git clone <your-fork-url> ai-learn-english-chrome-extension && cd ai-learn-english-chrome-extension
 ./scripts/setup.sh      # 建 venv、装依赖、生成 .env（会提示粘 API Key）
-./scripts/dev.sh        # 释放 8000 端口并启动
+./scripts/dev.sh        # 释放占用的端口并启动（端口首次随机挑，见下）
 ```
 
 ```powershell
@@ -94,6 +94,14 @@ git clone <your-fork-url> ai-learn-english-chrome-extension && cd ai-learn-engli
 git clone <your-fork-url> ai-learn-english-chrome-extension; cd ai-learn-english-chrome-extension
 .\scripts\setup.ps1
 .\scripts\dev.ps1
+```
+
+**端口不是 8000**：首次启动会在 10000 以上随机挑一个当前空闲的端口，写进用户主目录下的隐藏配置文件（macOS/Linux：`~/.ai-english-coach/config.json`，Windows：`%USERPROFILE%\.ai-english-coach\config.json`），之后每次都用它；插件在 10000-10049 里自动扫描发现，不用手填。想看/改端口：
+
+```bash
+./.venv/bin/python -m app.serve --print-port   # 打印当前端口（没有就分配一个）
+./scripts/dev.sh 10020                          # 临时换端口（会写回配置）
+rm ~/.ai-english-coach/config.json              # 删掉配置，下次重新随机挑
 ```
 
 两个 `setup` 脚本都是幂等的：重复跑只补缺的东西，不会覆盖已有的 `.env` 和虚拟环境。手动装也可以（`python3.12 -m venv .venv && pip install -r requirements.txt && cp .env.example .env`）。完整的分平台步骤见 **[docs/install.md](docs/install.md)**。
@@ -117,15 +125,16 @@ pip install faster-whisper                # 进项目的 .venv 里装
 健康检查与接口文档：
 
 ```bash
-curl -s http://127.0.0.1:8000/health
-open http://127.0.0.1:8000/docs
+PORT=$(./.venv/bin/python -m app.serve --print-port)
+curl -s http://127.0.0.1:$PORT/health
+open http://127.0.0.1:$PORT/docs          # Windows: start http://127.0.0.1:$PORT/docs
 ```
 
 安装插件：
 
-1. 打开 `chrome://extensions`，开启「开发者模式」；
-2. 「加载已解压的扩展程序」→ 选 `extension/` 目录；
-3. 插件选项里确认 API 地址（默认 `http://127.0.0.1:8000`）；
+1. 打开扩展管理页：Chrome 是 `chrome://extensions`，**Edge 是 `edge://extensions`**，开启「开发者模式」；
+2. 「加载已解压的扩展程序」→ 选 `extension/` 目录（Edge 里叫「加载解压缩的扩展」）；
+3. 插件选项页会自动扫描 10000-10049 找到后端；找不到就点「自动检测」，或手填 `http://127.0.0.1:<端口>`；
 4. 打开爱奇艺对应影片播放页：插件先比对版本（后端 `/version` 的 `min_extension_version` 比插件 `manifest.version` 新就直接拦下并给更新入口），然后再弹「先认识一下」卡片，填昵称、年龄、英语水平（4 档自评）才能开始；
 5. 之后右侧出现面板，标题旁是当前学习者的昵称，点它可切换 / 新建档案。
 
@@ -134,7 +143,7 @@ open http://127.0.0.1:8000/docs
 **更新插件**（这个仓库是 `--load-extension` 加载的，没有商店自动更新）：
 
 1. `git pull`；
-2. 打开 `chrome://extensions`，点插件卡片上的刷新图标；
+2. 打开扩展管理页（Chrome `chrome://extensions` / Edge `edge://extensions`），点插件卡片上的刷新图标；
 3. 回到播放页按 F5。
 
 插件版本落后时面板会自己弹卡片说明这三步，并给一个「打开扩展管理页」按钮（`chrome://` 地址不能从网页 `<a>` 跳，只能由扩展 `chrome.tabs.create` 打开）。
@@ -143,12 +152,12 @@ open http://127.0.0.1:8000/docs
 
 ```bash
 # 按时间均匀覆盖全片：每 2 分钟一句（片长决定句数，100 分钟约 45–50 句）
-curl -X POST http://127.0.0.1:8000/plans/generate \
+curl -X POST http://127.0.0.1:$PORT/plans/generate \
   -H "Content-Type: application/json" \
   -d '{"movie":"疯狂动物城","every_minutes":2,"enrich":true}'
 
 # 或者固定句数
-curl -X POST http://127.0.0.1:8000/plans/generate \
+curl -X POST http://127.0.0.1:$PORT/plans/generate \
   -H "Content-Type: application/json" \
   -d '{"movie":"疯狂动物城","count":12,"enrich":true}'
 ```
@@ -274,7 +283,7 @@ pip install playwright && playwright install chromium
 python scripts/e2e_extension.py --movie 疯狂动物城
 ```
 
-e2e 依赖本地后端在 8000 端口运行（`--api` 可以指别的端口）。它会现场建第一个档案，所以库要「没有档案、计划都没归属」才跑得通；写库后跑完记得清理：
+e2e 依赖本地后端在跑（`--api http://127.0.0.1:<端口>`；端口用 `python -m app.serve --print-port` 查）。它会现场建第一个档案，所以库要「没有档案、计划都没归属」才跑得通；写库后跑完记得清理：
 
 ```bash
 sqlite3 data/vocab.db "DELETE FROM users; DELETE FROM learning_memories; DELETE FROM study_events; \

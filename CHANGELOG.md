@@ -2,6 +2,38 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [0.8.0] - 2026-12-09
+
+### 版本
+
+- 后端 `app_version` / `recommended_extension_version`：`0.7.0` → `0.8.0`；插件 `manifest.json` 同步 `0.8.0`（有单测盯着两者一致）。
+- `min_extension_version` 仍是 `0.4.0`，接口向后兼容；老插件连新后端照常能用（只是不会自动发现端口）。
+
+### 新增
+
+- **首次启动自动分配端口**：不再写死 8000。启动器 `app/serve.py` 在绑定前读 `~/.ai-english-coach/config.json`，没有就在 `10000-10049` 里随机挑一个能 bind 的端口写进去（目录 `0700`、文件 `0600`、原子写），之后每次复用。显式 `--port` / `VOCAB_PORT` 优先，被占直接报错，不偷偷换端口。
+- **插件自动发现后端**：`background.js` 并行扫 10000-10049，只认 `/health` 里 `service === "ai-english-coach"` 的响应；选项页默认「留空 = 自动发现」，新增「自动检测」按钮，手填地址则固定使用（清空保存 = 回自动发现）。网络抖动清缓存后重扫一次。
+- **Edge / Opera 支持**：内置页地址按 UA 返回 `edge://extensions` / `opera://extensions` / `chrome://extensions`；`ALIGN_TAB` 先检查 `chrome.tabCapture` / `chrome.offscreen` 是否存在，缺失时返回「当前浏览器不支持标签页录音，跳过字幕校准（不影响正常学习）」。
+- **Windows 常驻**：新增 `scripts/service.ps1`（install / status / start / stop / restart / uninstall），写 VBS 到「启动」文件夹用 `pythonw -m app.serve` 隐藏窗口拉起，日志 `%USERPROFILE%\.ai-english-coach\server.log`，不需要管理员权限。
+- `/health` 增加 `service` / `port` 字段，供插件识别与排查；`--print-port` 只打印端口（没有就分配），脚本和文档都用它取端口。
+- 环境变量 `VOCAB_PORT_BAND`（端口区间）、`VOCAB_CONFIG_DIR`（配置目录）、`VOCAB_PORT`（仅本次启动）。
+
+### 变更
+
+- `scripts/dev.sh` / `dev.ps1` / `service.sh` / `setup.sh` / `setup.ps1` 重写为「先取端口再启动」的薄壳，统一走 `python -m app.serve`；launchd plist 不再带 `--port 8000`。
+- 插件离线态文案改为「连不上本地服务（后端没启动？）」并给出 macOS / Windows 的启动命令，不再提 8000。
+
+### 修复
+
+- `--print-port` 只读配置：以前服务自己在跑时再查一次端口，会把「被自己占着」当成冲突、偷偷换一个新端口写回配置，下次重启端口就漂了。现在只有端口被**别的程序**占用才换；配置端口上已经是本项目的后端时，第二次启动直接报错并提示用 `restart`。
+- `service.sh` 在拿不到 GUI domain 的 shell 里 `launchctl bootstrap` 报 `I/O error 5` 时自动退回 `launchctl load -w`；健康检查改成轮询 20 秒，不再冷启动期间误报「连不上」。
+- `dev.sh 10020` / `dev.ps1 -Port 10020` / `PORT=10020 service.sh` 不再先做「端口是否空闲」预检（那个端口往往正被上一个实例占着，会被自己判成冲突），改为先释放再启动。
+- 8000 被其它服务占用时启动失败、插件连错端口的问题（端口独占检测在 Windows 上用 `SO_EXCLUSIVEADDRUSE`，mac/Linux 先 connect 再 bind）。
+
+### 安装
+
+- README / `docs/install.md`：环境要求加 Edge，新增「端口不是 8000」说明段，health/docs 示例统一用 `--print-port` 取端口，第 6 节拆成 Chrome / Edge 两套步骤，Windows 5.6 改为 `service.ps1`；`docs/configuration.md` 补运行时配置与端口决策顺序；`docs/troubleshooting.md` 补「插件找不到本地服务」「端口被占」「Windows 常驻没起来」「Edge 跳过校准」。
+
 ## [0.7.0] - 2026-12-07
 
 ### 版本

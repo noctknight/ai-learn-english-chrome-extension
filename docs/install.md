@@ -27,6 +27,7 @@
 | ffmpeg | 任意 6.0+ 版本 | 字幕音频校准的转码与静音切块；`brew install ffmpeg` / `winget install Gyan.FFmpeg`。找不到会自动退回 `pip` 装的 `imageio-ffmpeg` 自带二进制 |
 | 磁盘 | 约 500 MB（venv + 依赖 + 数据库） | 字幕与事件流水另算；装了 faster-whisper 再加约 100 MB（含 `tiny.en` 模型 75 MB） |
 | 网络 | 能访问 `ark.cn-beijing.volces.com` 与 `api.thesubtitledb.org` | 生成计划时需要下载字幕 |
+| 端口 | 10000 以上随机一个（首次启动自动挑） | 记在 `~/.ai-english-coach/config.json`（Windows：`%USERPROFILE%\.ai-english-coach\config.json`），插件自动发现，不用手填 |
 
 不需要：Docker、Node.js、数据库服务、任何云端账号。
 
@@ -39,7 +40,7 @@
 ```bash
 git clone <repo-url> ai-learn-english-chrome-extension && cd ai-learn-english-chrome-extension
 ./scripts/setup.sh      # 建 venv、装依赖、生成 .env（会提示粘 API Key）
-./scripts/dev.sh        # 启动后端 http://127.0.0.1:8000
+./scripts/dev.sh        # 启动后端（端口首次随机挑，会打印 http://127.0.0.1:100xx）
 ```
 
 **Windows（PowerShell）**
@@ -47,7 +48,7 @@ git clone <repo-url> ai-learn-english-chrome-extension && cd ai-learn-english-ch
 ```powershell
 git clone <repo-url> ai-learn-english-chrome-extension; cd ai-learn-english-chrome-extension
 .\scripts\setup.ps1     # 建 venv、装依赖、生成 .env（会提示粘 API Key）
-.\scripts\dev.ps1       # 启动后端 http://127.0.0.1:8000
+.\scripts\dev.ps1       # 启动后端（端口首次随机挑，会打印 http://127.0.0.1:100xx）
 ```
 
 两个脚本都是**幂等**的：重复跑只会补缺的东西，不会覆盖你已有的 `.env` 和虚拟环境。然后按 [第 6 节](#6-安装-chrome-插件) 装插件、[第 7 节](#7-生成第一个学习计划) 生成计划。
@@ -114,6 +115,8 @@ cd ai-learn-english-chrome-extension
 
 只建环境不装依赖：`./scripts/setup.sh --no-install`。
 
+准备完会打印一个 `本地端口：100xx`，它被写进 `~/.ai-english-coach/config.json`。端口是首次启动时在 10000-10049 里随机挑的空闲端口（避开 8000 这种大家都在抢的），之后一直复用；插件在 macOS / Windows 上都会自动扫描这段区间，所以**不用把这个端口填进插件**。想换：`./scripts/dev.sh 10020`，或删掉配置文件重新挑。
+
 ### 4.3.1 本地语音识别（可选，推荐）
 
 字幕对齐默认用本地 faster-whisper，不消耗任何云端额度、不需要开通录音识别权限：
@@ -149,11 +152,12 @@ cd ai-learn-english-chrome-extension
 ./scripts/dev.sh
 ```
 
-`dev.sh` 会先杀掉占用 8000 的旧进程（改了代码但服务没重启是最常见的坑），再前台启动。另开一个终端：
+`dev.sh` 会先杀掉占用这个端口的旧进程（改了代码但服务没重启是最常见的坑），再前台启动。另开一个终端：
 
 ```bash
-curl -s http://127.0.0.1:8000/health
-open http://127.0.0.1:8000/docs
+PORT=$(./.venv/bin/python -m app.serve --print-port)
+curl -s http://127.0.0.1:$PORT/health
+open http://127.0.0.1:$PORT/docs
 ```
 
 `/health` 返回 `{"status":"ok",...}` 就成了。
@@ -172,7 +176,7 @@ open http://127.0.0.1:8000/docs
 
 日志在 `/tmp/ai-coach.log`。
 
-> 如果 `launchctl bootstrap` 报 `I/O error 5`，说明当前 shell 拿不到 GUI domain（常见于被托管的终端）。换到自己登录的图形终端跑一次 `service.sh install`，或用 `nohup ./.venv/bin/python -m uvicorn app.main:app --port 8000 > /tmp/ai-coach.log 2>&1 &` 顶一下。
+> 如果 `launchctl bootstrap` 报 `I/O error 5`，说明当前 shell 拿不到 GUI domain（常见于被托管的终端）。换到自己登录的图形终端跑一次 `service.sh install`，或用 `nohup ./.venv/bin/python -m app.serve > /tmp/ai-coach.log 2>&1 &` 顶一下。
 
 ### 4.6 Apple Silicon 注意
 
@@ -245,11 +249,12 @@ cd ai-learn-english-chrome-extension
 .\scripts\dev.ps1
 ```
 
-`dev.ps1` 用 `Get-NetTCPConnection` 释放 8000 端口，再前台启动。另开一个窗口：
+`dev.ps1` 用 `Get-NetTCPConnection` 释放配置里的端口，再前台启动（首次会随机挑一个 10000 以上的空闲端口）。另开一个窗口：
 
 ```powershell
-curl.exe http://127.0.0.1:8000/health
-start http://127.0.0.1:8000/docs
+$port = .\.venv\Scripts\python.exe -m app.serve --print-port
+curl.exe "http://127.0.0.1:$port/health"
+start "http://127.0.0.1:$port/docs"
 ```
 
 > 用 `curl.exe` 而不是 `curl`：PowerShell 5.1 里 `curl` 是 `Invoke-WebRequest` 的别名，参数不兼容。
@@ -258,19 +263,15 @@ start http://127.0.0.1:8000/docs
 
 ### 5.6 开机自启（可选）
 
-最省事的做法：把 `dev.ps1` 做成快捷方式放进启动目录。
-
-1. `Win + R` → 输入 `shell:startup` → 回车，打开启动文件夹；
-2. 右键 → 新建 → 快捷方式；
-3. 目标填：
-
 ```powershell
-powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "C:\Users\<你>\git\ai-learn-english-chrome-extension\scripts\dev.ps1"
+.\scripts\service.ps1 install     # 写进「启动」文件夹 + 立即在后台启动（隐藏窗口，不需要管理员）
+.\scripts\service.ps1 status      # 端口、PID、健康检查
+.\scripts\service.ps1 restart     # 改完代码重启
+.\scripts\service.ps1 stop        # 停（改代码前用）
+.\scripts\service.ps1 uninstall   # 取消自启
 ```
 
-4. 起始位置填项目目录。
-
-想要「崩溃自动拉起」就再配任务计划程序（触发器=登录时，操作=上面的命令，勾选「如果任务失败，每 1 分钟重启一次」）。
+日志在 `%USERPROFILE%\.ai-english-coach\server.log`。想要「崩溃自动拉起」就再配任务计划程序（触发器=登录时，操作=上面 install 里的 `pythonw -m app.serve`，勾选「失败后每 1 分钟重启」）。
 
 ### 5.7 Windows 常见的三个坑
 
@@ -280,25 +281,35 @@ powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "C:\
 | `py` 不认识 | Python 安装时没勾 PATH；重装或改用 `python`（脚本会自动尝试） |
 | 中文乱码 / `.env` 读不到第一行 | 用 PowerShell 手写 `.env` 时带了 BOM；用 `setup.ps1` 生成，或另存为「UTF-8 无 BOM」 |
 
-## 6. 安装 Chrome 插件
+## 6. 安装浏览器插件（Chrome / Edge）
 
-macOS 和 Windows 一样：
+两个浏览器是同一套扩展代码，装法只差内置页地址：
 
-1. 地址栏打开 `chrome://extensions`；
-2. 右上角打开「开发者模式」；
-3. 点「加载已解压的扩展程序」，选择项目里的 `extension/` 目录（**不是**仓库根目录）；
-4. 插件列表出现「AI 英语跟读教练」，点「详情」→「扩展程序选项」，确认 API 地址是 `http://127.0.0.1:8000`（改过端口就改成对应端口）；
+**Chrome**
+
+1. 地址栏打开 `chrome://extensions`，右上角打开「开发者模式」；
+2. 点「加载已解压的扩展程序」，选择项目里的 `extension/` 目录（**不是**仓库根目录）；
+3. 插件列表出现「AI 英语跟读教练」，点「详情」→「扩展程序选项」，看到「自动发现：http://127.0.0.1:100xx」就成了；
+4. 打开爱奇艺影片播放页。
+
+**Edge**
+
+1. 地址栏打开 `edge://extensions`；
+2. 左下角打开「开发人员模式」；
+3. 点「加载解压缩的扩展」，选 `extension/` 目录；
+4. 同一页点「扩展选项」，等它自动扫描出后端地址（默认就够，不用手填）；
 5. 打开爱奇艺影片播放页。
 
-> 改了 `extension/` 里的代码，要回 `chrome://extensions` 点一次刷新按钮，再刷新播放页——content script 不会热更新。
-> Edge 用法相同：`edge://extensions` → 允许「开发人员模式」→ 加载解压缩的扩展。
+> 端口不用手填：后端首次启动会在 10000-10049 里随机挑一个空闲端口，插件启动时扫这段区间、核对 `/health` 里的 `service` 字段，找到就连上。手填了地址就固定用它（选项页清空输入框保存 = 回到自动发现）。
+> Edge 的 `chrome.tabCapture` / `chrome.offscreen` 在 109+ 上都支持，字幕音频校准照常跑；老版本 Edge 缺 offscreen 时会静默跳过校准，不影响正常学习。
+> 改了 `extension/` 里的代码，要回扩展管理页点一次刷新按钮，再刷新播放页——content script 不会热更新。
 
 ## 7. 生成第一个学习计划
 
 后端起来、插件装好后，先生成一部片的计划（只需做一次）：
 
 ```bash
-curl -X POST http://127.0.0.1:8000/plans/generate \
+curl -X POST http://127.0.0.1:$PORT/plans/generate \
   -H "Content-Type: application/json" \
   -d '{"movie":"疯狂动物城","every_minutes":2,"enrich":true}'
 ```
@@ -306,12 +317,12 @@ curl -X POST http://127.0.0.1:8000/plans/generate \
 Windows PowerShell 用 `curl.exe`：
 
 ```powershell
-curl.exe -X POST http://127.0.0.1:8000/plans/generate `
+curl.exe -X POST "http://127.0.0.1:$port/plans/generate" `
   -H "Content-Type: application/json" `
   -d '{\"movie\":\"疯狂动物城\",\"every_minutes\":2,\"enrich\":true}'
 ```
 
-也可以打开 <http://127.0.0.1:8000/docs>，在 `POST /plans/generate` 上点「Try it out」填参数，更省事。
+也可以打开 `http://127.0.0.1:<端口>/docs`，在 `POST /plans/generate` 上点「Try it out」填参数，更省事。
 
 - `every_minutes: 2` 表示每 2 分钟一句，句数由片长决定（100 分钟约 45–50 句）；
 - 想固定句数用 `"count": 12`；
@@ -335,9 +346,9 @@ curl.exe -X POST http://127.0.0.1:8000/plans/generate `
 | 检查 | 命令 / 操作 | 期望 |
 |---|---|---|
 | 依赖装好 | `.venv/bin/python -V`（Win：`.\.venv\Scripts\python.exe -V`） | `Python 3.12.x` |
-| 键读到了 | `curl -s http://127.0.0.1:8000/health` | `status: ok`，模型名正确 |
+| 键读到了 | `curl -s http://127.0.0.1:$(./.venv/bin/python -m app.serve --print-port)/health` | `status: ok`、`service: ai-english-coach`，模型名正确 |
 | 数据库在 | `ls data/vocab.db` | 文件存在 |
-| 计划生成了 | `curl -s "http://127.0.0.1:8000/plans?limit=5"` | 有 `plan_id` |
+| 计划生成了 | `curl -s "http://127.0.0.1:<端口>/plans?limit=5"` | 有 `plan_id` |
 | 插件在线 | 播放页按 F12 → Console → `__coachDebug()` | `videos: 1`、`items > 0` |
 | 端到端 | `python scripts/e2e_extension.py --movie 疯狂动物城` | 全部 PASS（需先 `pip install playwright && playwright install chromium`） |
 

@@ -121,15 +121,25 @@ if [ "$WITH_SUBTITLE" = "1" ]; then
   ./.venv/bin/python scripts/create_subtitle_agent.py || warn "字幕 Agent 创建失败，可稍后手动重试"
 fi
 
-cat <<'EOF'
+# 预分配端口：首次启动随机挑一个 10000 以上的空闲端口，写进 ~/.ai-english-coach/config.json
+PORT="$(./.venv/bin/python -m app.serve --print-port 2>/dev/null || echo "")"
+if [ -n "$PORT" ]; then
+  say "本地端口：$PORT（已写入 ~/.ai-english-coach/config.json，插件会自动发现）"
+else
+  warn "端口分配失败，启动时再看报错"
+fi
+
+cat <<EOF
 
 准备完成。下一步：
 
-  ./scripts/dev.sh          # 启动后端（默认 8000，会先释放端口）
-  open http://127.0.0.1:8000/docs
+  ./scripts/dev.sh          # 启动后端（http://127.0.0.1:${PORT:-?}，会先释放端口）
+  open http://127.0.0.1:${PORT:-8000}/docs
 
-  然后到 chrome://extensions 加载 extension/ 目录。
+  然后到浏览器的扩展管理页加载 extension/ 目录：
+    Chrome: chrome://extensions    Edge: edge://extensions
 
 常驻（macOS）：./scripts/service.sh install
+常驻（Windows）：.\\scripts\\service.ps1 install
 详细步骤：docs/install.md
 EOF

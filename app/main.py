@@ -1,3 +1,4 @@
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -75,8 +76,12 @@ def create_app() -> FastAPI:
 
     @app.get("/health", tags=["meta"])
     def health():
+        # port / service 是给插件自动发现用的：它在 10000-10049 里扫，只认 service 对得上的那个
+        port = os.environ.get("VOCAB_RUNTIME_PORT", "").strip()
         return {
             "status": "ok",
+            "service": "ai-english-coach",
+            "port": int(port) if port.isdigit() else None,
             "chat_model": settings.chat_model,
             "audio_model": settings.audio_model,
             "worker_pending": worker.pending,

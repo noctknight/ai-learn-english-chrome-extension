@@ -52,10 +52,15 @@
 
   <h2>本地 API 地址</h2>
   <div class="row">
-    <input id="apiBase" placeholder="http://127.0.0.1:8000" style="flex:1;min-width:260px" />
+    <input id="apiBase" placeholder="留空 = 自动发现（10000-10049）" style="flex:1;min-width:260px" />
+    <button id="detectApi" class="ghost">自动检测</button>
     <button id="saveApi">保存</button>
   </div>
-  <div class="hint">先在本地跑起后端（<code>./scripts/dev.sh</code>），插件和这个页面都靠它存取档案与计划。</div>
+  <div class="hint" id="apiMode">正在检测…</div>
+  <div class="hint">
+    后端首次启动会在 <code>~/.ai-english-coach/config.json</code> 里存一个随机高位端口（10000 以上），
+    插件在 10000-10049 里自动扫描，一般不用手填。手填了就固定用它（自建服务器 / 改过端口时用）。
+  </div>
 
   <h2>学习者档案</h2>
   <div class="muted">一台电脑可以建多份档案：昵称不同、水平不同，学习计划和记录各自分开，互不影响。</div>

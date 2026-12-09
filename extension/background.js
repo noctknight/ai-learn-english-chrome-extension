@@ -1,12 +1,75 @@
 // 后台：统一转发 API 请求（扩展上下文不受页面 CORS 限制）
-const DEFAULT_API = "http://127.0.0.1:8000";
+//
+// 后端端口不再固定 8000：首次启动会在 10000-10049 里随机挑一个空闲端口，
+// 存进 ~/.ai-english-coach/config.json。插件在同段区间里扫一遍，
+// 只认 /health 返回 service === "ai-english-coach" 的那个。
+const PORT_BAND = [10000, 10049];
+const SERVICE_ID = "ai-english-coach";
 
 // 正在做音频对齐的标签页，ALIGN_RESULT 回来时要转发给它
 let alignTabId = 0;
+let apiBaseCache = "";
 
-async function getApiBase() {
-  const { apiBase } = await chrome.storage.sync.get({ apiBase: DEFAULT_API });
-  return (apiBase || DEFAULT_API).replace(/\/$/, "");
+function extensionsPageUrl() {
+  const ua = navigator.userAgent;
+  if (/\bEdg\//.test(ua)) return "edge://extensions/";
+  if (/\bOPR\//.test(ua)) return "opera://extensions/";
+  return "chrome://extensions/";
+}
+
+async function probeApi(base, timeoutMs = 400) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const resp = await fetch(base + "/health", { signal: ctrl.signal, cache: "no-store" });
+    if (!resp.ok) return null;
+    const data = await resp.json();
+    return data && data.service === SERVICE_ID ? data : null;
+  } catch (e) {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function discoverApi() {
+  const [lo, hi] = PORT_BAND;
+  const ports = [];
+  for (let p = lo; p <= hi; p += 1) ports.push(p);
+  const hits = await Promise.all(
+    ports.map(async (p) => {
+      const base = `http://127.0.0.1:${p}`;
+      const health = await probeApi(base);
+      return health ? { base, health } : null;
+    })
+  );
+  const hit = hits.find(Boolean);
+  return hit || null;
+}
+
+async function getApiBase({ rediscover = false } = {}) {
+  const sync = await chrome.storage.sync.get({ apiBase: "", apiBaseManual: false });
+  const manual = String(sync.apiBase || "").replace(/\/$/, "");
+  // 用户手填的地址优先（自建服务器 / 改过端口的情况）
+  if (sync.apiBaseManual && manual) return manual;
+
+  if (!rediscover && apiBaseCache) return apiBaseCache;
+  if (!rediscover) {
+    const local = await chrome.storage.local.get({ apiBaseAuto: "" });
+    if (local.apiBaseAuto && (await probeApi(local.apiBaseAuto))) {
+      apiBaseCache = local.apiBaseAuto;
+      return apiBaseCache;
+    }
+  }
+  const hit = await discoverApi();
+  if (hit) {
+    apiBaseCache = hit.base;
+    await chrome.storage.local.set({ apiBaseAuto: hit.base, apiPort: hit.health.port || null });
+    return hit.base;
+  }
+  if (manual) return manual;
+  apiBaseCache = "";
+  return "";
 }
 
 async function getProfileId() {
@@ -15,7 +78,13 @@ async function getProfileId() {
 }
 
 async function apiFetch(path, options = {}, retries = 1) {
-  const base = await getApiBase();
+  const base = await getApiBase({ rediscover: retries === 0 && !apiBaseCache });
+  if (!base) {
+    throw new Error(
+      "没找到本地服务：先在电脑上启动后端（./scripts/dev.sh 或 ./scripts/service.sh install），" +
+        "插件会自动发现它的端口"
+    );
+  }
   // 每个请求都带上当前档案，后端据此隔离计划 / 学习记录 / MA 会话
   const headers = new Headers(options.headers || {});
   const pid = await getProfileId();
@@ -25,12 +94,14 @@ async function apiFetch(path, options = {}, retries = 1) {
   try {
     resp = await fetch(base + path, init);
   } catch (err) {
-    // MV3 的 service worker 会被回收，第一次 fetch 偶尔直接 Failed to fetch，重试一次
-    if (retries > 0 && /Failed to fetch|NetworkError|ERR_/i.test(String(err))) {
-      await new Promise((r) => setTimeout(r, 500));
+    // MV3 的 service worker 会被回收，第一次 fetch 偶尔直接 Failed to fetch；
+    // 也可能是后端换了端口（配置被删 / 手动改过），所以清掉缓存重扫一次
+    if (retries > 0 && /Failed to fetch|NetworkError|ERR_|aborted/i.test(String(err))) {
+      apiBaseCache = "";
+      await new Promise((r) => setTimeout(r, 400));
       return apiFetch(path, options, retries - 1);
     }
-    throw new Error("连不上本地服务 127.0.0.1:8000（" + String(err.message || err) + "）");
+    throw new Error("连不上本地服务 " + base + "（" + String(err.message || err) + "）");
   }
   const text = await resp.text();
   let data;
@@ -202,23 +273,46 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         return sendResponse({ ok: true, data: await apiFetch("/version") });
       }
       if (msg.type === "OPEN_EXTENSIONS") {
-        // chrome:// 不能从页面链接直接跳，只能由扩展自己开标签页
+        // chrome:// 不能从页面链接直接跳，只能由扩展自己开标签页；
+        // Edge 的内置页是 edge://extensions，Opera 是 opera://extensions
+        const url = extensionsPageUrl();
         try {
-          await chrome.tabs.create({ url: "chrome://extensions/" });
-          return sendResponse({ ok: true, data: { opened: true } });
+          await chrome.tabs.create({ url });
+          return sendResponse({ ok: true, data: { opened: true, url } });
         } catch (err) {
-          return sendResponse({ ok: false, error: String(err && err.message || err) });
+          return sendResponse({ ok: false, error: String(err && err.message || err), url });
         }
+      }
+      if (msg.type === "DISCOVER_API") {
+        const hit = await discoverApi();
+        if (!hit) {
+          return sendResponse({ ok: false, error: `没扫到 ${SERVICE_ID}（${PORT_BAND[0]}-${PORT_BAND[1]}）` });
+        }
+        apiBaseCache = hit.base;
+        await chrome.storage.local.set({ apiBaseAuto: hit.base, apiPort: hit.health.port || null });
+        return sendResponse({ ok: true, data: { base: hit.base, health: hit.health } });
       }
       if (msg.type === "ALIGN_TAB") {
         // 录当前标签页的声音做字幕对齐：getMediaStreamId 只能在 SW 里拿，
         // 真正的录音在 offscreen 文档里，结果由它主动发 ALIGN_RESULT 回来
         const tabId = _sender.tab && _sender.tab.id;
         if (!tabId) return sendResponse({ ok: false, error: "没有标签页上下文，无法录音" });
+        if (!chrome.tabCapture || !chrome.tabCapture.getMediaStreamId || !chrome.offscreen) {
+          return sendResponse({
+            ok: false,
+            error: "当前浏览器不支持标签页录音，跳过字幕校准（不影响正常学习）",
+          });
+        }
         alignTabId = tabId;
         const base = await getApiBase();
+        if (!base) return sendResponse({ ok: false, error: "没找到本地服务，先启动后端" });
         const profileId = await getProfileId();
-        const streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: tabId });
+        let streamId;
+        try {
+          streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: tabId });
+        } catch (err) {
+          return sendResponse({ ok: false, error: "拿不到标签页音频流：" + String(err && err.message || err) });
+        }
 
         if (!(await chrome.offscreen.hasDocument())) {
           await chrome.offscreen.createDocument({

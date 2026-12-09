@@ -1,4 +1,5 @@
-const DEFAULT_API = "http://127.0.0.1:8000";
+// 留空 = 自动发现：后端端口是首次启动时随机挑的，写死 8000 会连不上
+let DEFAULT_API = "";
 
 const LEVEL_TEXT = {
   starter: "入门 · 3-8 词",
@@ -7,7 +8,8 @@ const LEVEL_TEXT = {
   intermediate: "熟练 · 7-14 词",
 };
 
-let apiBase = DEFAULT_API;
+let apiBase = "";
+let apiManual = false;
 let profiles = [];
 let activeId = 0;
 let editingId = 0;      // 0 表示新建
@@ -23,7 +25,15 @@ function say(text, ok = true) {
 function api(path, options = {}) {
   const headers = new Headers(options.headers || {});
   if (activeId) headers.set("X-Profile-Id", String(activeId));
+  if (!apiBase) return Promise.reject(new Error("还没找到本地后端"));
   return fetch(apiBase + path, { ...options, headers });
+}
+
+function showApiMode(text, ok = true) {
+  const el = $("apiMode");
+  if (!el) return;
+  el.textContent = text;
+  el.className = ok ? "hint" : "hint err";
 }
 
 async function loadProfiles() {
@@ -147,17 +157,58 @@ $("submitBtn").addEventListener("click", async () => {
 });
 
 $("saveApi").addEventListener("click", () => {
-  apiBase = ($("apiBase").value.trim() || DEFAULT_API).replace(/\/$/, "");
-  chrome.storage.sync.set({ apiBase }, () => {
-    say("已保存 API 地址：" + apiBase);
-    loadProfiles();
+  const typed = $("apiBase").value.trim().replace(/\/$/, "");
+  apiBase = typed;
+  apiManual = Boolean(typed);
+  chrome.storage.sync.set({ apiBase: typed, apiBaseManual: apiManual }, () => {
+    if (apiManual) {
+      showApiMode("已固定使用：" + typed + "（清空输入框保存 = 回到自动发现）");
+    } else {
+      showApiMode("已改为自动发现，正在重新扫描…");
+      detectApi();
+    }
+    say(apiManual ? "已保存 API 地址：" + typed : "已切换为自动发现");
+    if (apiBase) loadProfiles();
   });
 });
 
-chrome.storage.sync.get({ apiBase: DEFAULT_API }, ({ apiBase: saved }) => {
-  apiBase = (saved || DEFAULT_API).replace(/\/$/, "");
-  $("apiBase").value = apiBase;
-  loadProfiles();
+async function detectApi() {
+  showApiMode("正在扫描 10000-10049…");
+  try {
+    const r = await chrome.runtime.sendMessage({ type: "DISCOVER_API" });
+    if (r && r.ok) {
+      apiBase = r.data.base;
+      // 不往输入框里填：留空才代表「自动发现」，填上就等于用户手填固定了
+      const port = r.data.health && r.data.health.port;
+      showApiMode(`自动发现：${apiBase}` + (port ? `（配置文件里的端口 ${port}）` : "") + "，不用手填。");
+      loadProfiles();
+      return true;
+    }
+    showApiMode("没扫到后端：先在项目目录跑 ./scripts/dev.sh（Windows: .\\scripts\\dev.ps1）", false);
+  } catch (err) {
+    showApiMode("自动检测失败：" + String(err && err.message || err), false);
+  }
+  return false;
+}
+
+$("detectApi").addEventListener("click", () => detectApi());
+
+chrome.storage.sync.get({ apiBase: "", apiBaseManual: false }, async ({ apiBase: saved, apiBaseManual }) => {
+  apiManual = Boolean(apiBaseManual);
+  apiBase = String(saved || "").replace(/\/$/, "");
+  if (apiManual && apiBase) {
+    $("apiBase").value = apiBase;
+    showApiMode("固定使用：" + apiBase);
+    loadProfiles();
+    return;
+  }
+  const local = await chrome.storage.local.get({ apiBaseAuto: "" });
+  if (local.apiBaseAuto) {
+    apiBase = local.apiBaseAuto;
+    showApiMode("上次自动发现：" + apiBase + "，正在确认…");
+    loadProfiles();
+  }
+  detectApi();
 });
 
 

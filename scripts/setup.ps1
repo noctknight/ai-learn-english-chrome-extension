@@ -113,10 +113,19 @@ if ($WithSubtitleAgent -or $WithAgents) {
     if ($LASTEXITCODE -ne 0) { Warn "字幕 Agent 创建失败，可稍后手动重试" }
 }
 
+# 预分配端口：首次启动随机挑一个 10000 以上的空闲端口，写进 %USERPROFILE%\.ai-english-coach\config.json
+$portOut = & $venvPy -m app.serve --print-port 2>$null
+$AppPort = if ($LASTEXITCODE -eq 0) { ($portOut | Select-Object -Last 1).Trim() } else { "" }
+if ($AppPort) {
+    Say "本地端口：$AppPort（已写入 $env:USERPROFILE\.ai-english-coach\config.json，插件会自动发现）"
+}
+
 Write-Host ""
 Write-Host "准备完成。下一步：" -ForegroundColor Green
-Write-Host "  .\scripts\dev.ps1                       # 启动后端（默认 8000）"
-Write-Host "  start http://127.0.0.1:8000/docs        # 打开接口文档"
+Write-Host "  .\scripts\dev.ps1                       # 启动后端（http://127.0.0.1:$AppPort）"
+Write-Host "  start http://127.0.0.1:$AppPort/docs    # 打开接口文档"
 Write-Host ""
-Write-Host "  然后到 chrome://extensions 加载 extension 目录（开发者模式 → 加载已解压的扩展程序）。"
+Write-Host "  然后到浏览器的扩展管理页加载 extension 目录（开发者模式 → 加载已解压的扩展程序）："
+Write-Host "    Chrome: chrome://extensions    Edge: edge://extensions"
+Write-Host "  常驻：.\scripts\service.ps1 install"
 Write-Host "详细步骤：docs/install.md"
